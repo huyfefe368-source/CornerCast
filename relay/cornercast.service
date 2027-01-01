@@ -1,0 +1,18 @@
+[Unit]
+Description=CornerCast encrypted frame relay
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -B /opt/cornercast/server.py
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=192M
+CPUQuota=60%
+LimitNOFILE=128
+
+[Install]
+WantedBy=multi-user.target

@@ -11,6 +11,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var crop = CGRect.zero
     private var wide = false
     private var key: SymmetricKey?
+    private var encoder: Encoder?
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var connection: NWConnection?
@@ -41,6 +42,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
             ws.send(.data(hello)) { [weak self] error in
                 if let error = error { self?.finishBroadcastWithError(error) }
             }
+            encoder = Encoder(key:SymmetricKey(data:Data(bytes)), socket:ws) { [weak self] error in
+                self?.finishBroadcastWithError(error)
+            }
+            encoder?.feedback()
             socket = ws
             return
         }
@@ -56,7 +61,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with type: RPSampleBufferType) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard type == .video, now-last >= (socket == nil ? 0.032 : 0.040),
+        guard type == .video, now-last >= (socket == nil ? 0.032 : 0.015),
               socket != nil || connection?.state == .ready,
               let key = key, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               slot.wait(timeout:.now()) == .success else { return }
@@ -69,20 +74,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard (e.width > e.height) == wide else { return }
         let area = CGRect(x:e.minX+ceil(crop.minX*e.width),y:e.minY+ceil((1-crop.maxY)*e.height),
                           width:floor(crop.width*e.width)-1,height:floor(crop.height*e.height)-1)
-        let scale = min(1,(socket == nil ? 960 : 720)/max(area.width,area.height))
+        let scale = min(1,(socket == nil ? 960 : 1280)/max(area.width,area.height))
         let part = image.cropped(to:area).transformed(by:CGAffineTransform(translationX:-area.minX,y:-area.minY))
             .transformed(by:CGAffineTransform(scaleX:scale,y:scale))
-        let quality = CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String)
-        guard let jpeg = context.jpegRepresentation(of:part,colorSpace:CGColorSpaceCreateDeviceRGB(),options:[quality:socket == nil ? 0.67 : 0.53]),
-              let data = try? AES.GCM.seal(jpeg,using:key).combined else { return }
-        if let ws = socket {
-            sent = true
-            ws.send(.data(data)) { [weak self] error in
-                self?.slot.signal()
-                if let error = error { self?.finishBroadcastWithError(error) }
-            }
+        if let encoder = encoder {
+            encoder.encode(part,context:context,time:CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
             return
         }
+        let quality = CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String)
+        guard let jpeg = context.jpegRepresentation(of:part,colorSpace:CGColorSpaceCreateDeviceRGB(),options:[quality:0.67]),
+              let data = try? AES.GCM.seal(jpeg,using:key).combined else { return }
         guard let c = connection else { return }
         var count = UInt32(data.count).bigEndian
         var packet = Data(bytes:&count,count:4)

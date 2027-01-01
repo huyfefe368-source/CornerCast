@@ -30,7 +30,9 @@ public class Receiver extends Service {
 
     public IBinder onBind(Intent intent) { return null; }
     private boolean started;
-    private WebSocket ws;
+    private volatile WebSocket ws;
+    private final Video video = new Video();
+    private SurfaceView screen;
     private OkHttpClient http;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final byte[] key = new byte[16];
@@ -41,6 +43,10 @@ public class Receiver extends Service {
             for (int i=0;i<16;i++)
                 key[i]=(byte)Integer.parseInt(Main.code.substring(i*2,i*2+2),16);
             if (intent.getBooleanExtra("remote",true)) {
+                panel.removeView(image);
+                screen=new SurfaceView(this);
+                screen.getHolder().addCallback(video);
+                panel.addView(screen,-1,-1);
                 http = new OkHttpClient.Builder().pingInterval(15,TimeUnit.SECONDS).build();
                 connect();
             } else new Thread(this::listen).start();
@@ -158,19 +164,35 @@ public class Receiver extends Service {
                     handler.post(() -> {
                         if (socket!=ws || stopped) return;
                         title.setText("Chờ iPhone");
-                        image.setImageDrawable(null);
+                        video.reset();
                     });
                     return;
                 }
                 if (data.size()<29 || data.size()>3000000) { socket.cancel(); return; }
-                try { show(cipher,data.toByteArray()); }
+                if (socket!=ws || stopped) return;
+                try {
+                    byte[] packet=data.toByteArray();
+                    cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,packet,0,12));
+                    byte[] frame=cipher.doFinal(packet,12,packet.length-12);
+                    int w=((frame[1]&255)<<8)|(frame[2]&255);
+                    int h=((frame[3]&255)<<8)|(frame[4]&255);
+                    if (w<64 || h<64 || w>1280 || h>1280) throw new IOException();
+                    boolean queued=video.submit(frame,w,h);
+                    socket.send(ByteString.of(packet,0,12));
+                    if (queued) handler.post(() -> {
+                        if (socket!=ws || stopped) return;
+                        float r=(float)h/w;
+                        if (ratio!=r) { ratio=r; layout(); }
+                        if (!"● Trực tiếp".contentEquals(title.getText())) title.setText("● Trực tiếp");
+                    });
+                }
                 catch (Exception e) { socket.cancel(); }
             }
             private void retry(WebSocket socket) {
                 handler.post(() -> {
                     if (socket!=ws || stopped) return;
                     ws=null;
-                    image.setImageDrawable(null);
+                    video.reset();
                     title.setText("Thử lại…");
                     handler.postDelayed(Receiver.this::connect,2500);
                 });
@@ -214,6 +236,7 @@ public class Receiver extends Service {
 
     public void onDestroy() {
         stopped=true;
+        video.reset();
         handler.removeCallbacksAndMessages(null);
         if (ws!=null) ws.cancel();
         if (http!=null) http.connectionPool().evictAll();
