@@ -12,6 +12,8 @@ final class Encoder {
     private var lastSync = 0.0
     private var rate = 0
     private var budget = 6_000_000
+    private var baseRTT = 1.0
+    private var window = 6
     private var lastChange = 0.0
     private let key: SymmetricKey
     private let socket: URLSessionWebSocketTask
@@ -35,11 +37,18 @@ final class Encoder {
                     if ack.count == 1 {
                         self.refresh = true
                         self.flight.removeAll()
+                        self.window = 6
+                        self.baseRTT = 1.0
                     } else if let t = self.flight.removeValue(forKey:ack) {
                         let now = ProcessInfo.processInfo.systemUptime
-                        if now-self.lastChange > 1 {
-                            if now-t > 0.16 { self.budget = max(900000,self.budget*3/4) }
-                            if now-t < 0.09 { self.budget = min(6000000,self.budget+300000) }
+                        let rtt = now-t
+                        // Track propagation separately from excess queueing delay.
+                        self.baseRTT = min(rtt,self.baseRTT + 0.00001)
+                        let extra = rtt-self.baseRTT
+                        self.window = max(3,min(48,Int(ceil(self.baseRTT*60))+2))
+                        if now-self.lastChange > 0.5 {
+                            if extra > 0.045 { self.budget = max(900000,self.budget*3/4) }
+                            if extra < 0.015 { self.budget = min(6000000,self.budget+200000) }
                             self.lastChange = now
                         }
                     }
@@ -72,11 +81,11 @@ final class Encoder {
     func encode(_ part: CIImage, context: CIContext, time: CMTime) {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
-        if flight.values.contains(where: { now-$0 > 1.0 }) {
+        if flight.values.contains(where: { now-$0 > max(1.5,baseRTT*3) }) {
             flight.removeAll()
             refresh = true
         }
-        let full = flight.count >= 6
+        let full = flight.count >= window
         let target = budget
         let sync = refresh || now-lastSync >= 1
         lock.unlock()
