@@ -2,6 +2,7 @@
 // MIT, see LICENSE-TrollSpeed.txt. This process only manages the visible crop controls.
 #import "Bridge.h"
 #import "HUDMainWindow.h"
+#import "../../Shared/CastPaths.h"
 #import <CommonCrypto/CommonKeyDerivation.h>
 #import <notify.h>
 #import <spawn.h>
@@ -16,7 +17,7 @@ NSData *CastKey(NSString *code) {
     return key;
 }
 static NSURL *cropFile(void) {
-    return [[[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:@"group.dev.corner.cast"] URLByAppendingPathComponent:@"region.plist"];
+    return [CastDirectory() URLByAppendingPathComponent:@"region.plist"];
 }
 void SetCrop(CGRect rect) {
     [@[@(rect.origin.x),@(rect.origin.y),@(rect.size.width),@(rect.size.height)] writeToURL:cropFile() atomically:YES];
@@ -46,34 +47,24 @@ int StartHUD(void) {
 @interface NSObject (Cast)
 - (void)registerWindowWithContextID:(unsigned)context atLevel:(double)level;
 @end
-// Native event routing adapted from TrollSpeed HUDMainApplication.mm.
-// Restrict interaction to our own window. No global input callback.
-@interface NSObject (CastEvents)
-- (void)_installEventRunLoopSources:(CFRunLoopRef)loop;
+// Touch representation and HID callback from TrollSpeed HUDApp.mm, adapted
+// to drive only these controls. No synthetic events are sent to another app.
+typedef struct __IOHIDEvent *CastHIDEvent;
+typedef struct __IOHIDService *CastHIDService;
+@interface CastTouch : NSObject
++ (instancetype)representationWithHIDEvent:(CastHIDEvent)event hidStreamIdentifier:(NSString *)identifier;
+@property(nonatomic,readonly) BOOL isTouchDown;
+@property(nonatomic,readonly) BOOL isMove;
+@property(nonatomic,readonly) BOOL isLift;
+@property(nonatomic,readonly) BOOL isCancel;
+@property(nonatomic,readonly) CGPoint location;
+@property(nonatomic,readonly) id handInfo;
 @end
-@interface CastApplication : UIApplication
-@end
-@implementation CastApplication
-- (instancetype)init {
-    self=[super init];
-    if (self) {
-        @try {
-            id dispatcher=[self valueForKey:@"eventDispatcher"];
-            if ([dispatcher respondsToSelector:@selector(_installEventRunLoopSources:)]) {
-                [dispatcher _installEventRunLoopSources:CFRunLoopGetMain()];
-                id fetcher=[NSClassFromString(@"UIEventFetcher") new];
-                if (fetcher) {
-                    [dispatcher setValue:fetcher forKey:@"eventFetcher"];
-                    [fetcher setValue:dispatcher forKey:@"eventFetcherSink"];
-                    [self setValue:fetcher forKey:@"eventFetcher"];
-                }
-            }
-        } @catch (NSException *exception) {
-            NSLog(@"CornerCast HUD: default event routing");
-        }
-    }
-    return self;
-}
+@interface NSObject (CastHand)
+- (NSArray *)paths;
+- (unsigned char)pathIdentity;
+- (void)setHandler:(id)handler;
+- (long long)orientation;
 @end
 
 @interface CastWindow : HUDMainWindow
@@ -82,17 +73,23 @@ int StartHUD(void) {
 @property(nonatomic,strong) UIButton *apply;
 @property(nonatomic) BOOL editing;
 @property(nonatomic) CGPoint start;
+@property(nonatomic) CGPoint initialCenter;
+@property(nonatomic) unsigned char finger;
+@property(nonatomic) NSInteger action;
+@property(nonatomic) BOOL moved;
+- (void)touchAtScreenPoint:(CGPoint)point finger:(unsigned char)finger phase:(UITouchPhase)phase;
+- (void)rotate:(UIInterfaceOrientation)orientation;
 @end
 @implementation CastWindow
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
-    return self.editing || CGRectContainsPoint(self.bubble.frame,p);
+    return self.editing || CGRectContainsPoint(self.bubble.frame,[self.rootViewController.view convertPoint:p fromView:self]);
 }
 - (void)edit {
     self.editing=YES;
     self.bubble.hidden=YES;
     NSArray *r=[NSArray arrayWithContentsOfURL:cropFile()];
     if (r.count==4) {
-        CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
+        CGFloat w=self.rootViewController.view.bounds.size.width,h=self.rootViewController.view.bounds.size.height;
         self.box.frame=CGRectMake([r[0] doubleValue]*w,[r[1] doubleValue]*h,[r[2] doubleValue]*w,[r[3] doubleValue]*h);
     }
     self.box.hidden=NO;
@@ -100,7 +97,7 @@ int StartHUD(void) {
 }
 - (void)commit {
     CGRect r=self.box.frame;
-    CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
+    CGFloat w=self.rootViewController.view.bounds.size.width,h=self.rootViewController.view.bounds.size.height;
     if (r.size.width>=16 && r.size.height>=16)
         SetCrop(CGRectMake(r.origin.x/w,r.origin.y/h,r.size.width/w,r.size.height/h));
     self.editing=NO;
@@ -108,15 +105,55 @@ int StartHUD(void) {
     self.box.hidden=YES;
     self.apply.hidden=YES;
 }
-- (void)moveControl:(UIPanGestureRecognizer *)g {
-    CGPoint p=[g locationInView:self];
-    CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
-    if (self.editing) {
-        p.x=MAX(0,MIN(w,p.x)); p.y=MAX(0,MIN(h,p.y));
-        if (g.state==UIGestureRecognizerStateBegan) self.start=p;
+- (void)rotate:(UIInterfaceOrientation)orientation {
+    UIView *view=self.rootViewController.view;
+    CGRect bounds=self.bounds;
+    CGFloat angle=0;
+    switch (orientation) {
+        case UIInterfaceOrientationLandscapeLeft: angle=-M_PI_2; break;
+        case UIInterfaceOrientationLandscapeRight: angle=M_PI_2; break;
+        case UIInterfaceOrientationPortraitUpsideDown: angle=M_PI; break;
+        default: break;
+    }
+    if (UIInterfaceOrientationIsLandscape(orientation))
+        bounds.size=CGSizeMake(self.bounds.size.height,self.bounds.size.width);
+    view.bounds=bounds;
+    view.center=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
+    view.transform=CGAffineTransformMakeRotation(angle);
+    self.finger=0;
+    if (self.editing) [self edit];
+}
+- (void)touchAtScreenPoint:(CGPoint)screenPoint finger:(unsigned char)finger phase:(UITouchPhase)phase {
+    UIView *view=self.rootViewController.view;
+    CGPoint p=[view convertPoint:screenPoint fromView:self];
+    if (phase==UITouchPhaseBegan) {
+        if (self.finger) return;
+        if (self.editing) self.action=CGRectContainsPoint(self.apply.frame,p) ? 2 : 3;
+        else if (CGRectContainsPoint(self.bubble.frame,p)) self.action=1;
+        else return;
+        self.finger=finger;
+        self.start=p;
+        self.initialCenter=self.bubble.center;
+        self.moved=NO;
+        return;
+    }
+    if (self.finger!=finger) return;
+    if (phase==UITouchPhaseCancelled) { self.finger=0; return; }
+    CGFloat w=view.bounds.size.width,h=view.bounds.size.height;
+    CGFloat dx=p.x-self.start.x,dy=p.y-self.start.y;
+    self.moved=self.moved || hypot(dx,dy)>6;
+    if (self.action==1 && self.moved)
+        self.bubble.center=CGPointMake(MAX(26,MIN(w-26,self.initialCenter.x+dx)),
+                                       MAX(28,MIN(h-28,self.initialCenter.y+dy)));
+    if (self.action==3 && self.moved) {
+        p.x=MAX(0,MIN(w,p.x));
+        p.y=MAX(0,MIN(h,p.y));
         self.box.frame=CGRectMake(MIN(p.x,self.start.x),MIN(p.y,self.start.y),fabs(p.x-self.start.x),fabs(p.y-self.start.y));
-    } else {
-        self.bubble.center=CGPointMake(MAX(26,MIN(w-26,p.x)),MAX(55,MIN(h-45,p.y)));
+    }
+    if (phase==UITouchPhaseEnded) {
+        self.finger=0;
+        if (self.action==1 && !self.moved) [self edit];
+        if (self.action==2 && CGRectContainsPoint(self.apply.frame,p)) [self commit];
     }
 }
 - (void)controls {
@@ -134,7 +171,6 @@ int StartHUD(void) {
     b.layer.cornerRadius=26;
     [b setTitle:@"✥" forState:UIControlStateNormal];
     b.titleLabel.font=[UIFont systemFontOfSize:28];
-    [b addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
     [v addSubview:b];
     self.bubble=b;
     self.apply=[UIButton buttonWithType:UIButtonTypeCustom];
@@ -142,16 +178,15 @@ int StartHUD(void) {
     self.apply.backgroundColor=UIColor.systemBlueColor;
     self.apply.layer.cornerRadius=15;
     [self.apply setTitle:@"Kéo chọn vùng • Xong" forState:UIControlStateNormal];
-    [self.apply addTarget:self action:@selector(commit) forControlEvents:UIControlEventTouchUpInside];
     self.apply.hidden=YES;
     [v addSubview:self.apply];
-    [v addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveControl:)]];
 }
 @end
 
 @interface CastDelegate : UIResponder<UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) id host;
+@property(nonatomic,strong) id orientationObserver;
 @end
 @implementation CastDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -164,15 +199,41 @@ int StartHUD(void) {
     [w controls];
     self.host=[NSClassFromString(@"SBSAccessibilityWindowHostingController") new];
     [self.host registerWindowWithContextID:w._contextId atLevel:w.windowLevel];
+    self.orientationObserver=[NSClassFromString(@"FBSOrientationObserver") new];
+    __weak CastWindow *weakWindow=w;
+    [self.orientationObserver setHandler:^(id update) {
+        UIInterfaceOrientation orientation=(UIInterfaceOrientation)[update orientation];
+        dispatch_async(dispatch_get_main_queue(),^{ [weakWindow rotate:orientation]; });
+    }];
     return YES;
 }
 @end
+
+static void HUDTouch(void *target, void *context, CastHIDService service, CastHIDEvent event) {
+    @autoreleasepool {
+        Class representation=NSClassFromString(@"AXEventRepresentation");
+        CastTouch *touch=[representation representationWithHIDEvent:event hidStreamIdentifier:@"UIApplicationEvents"];
+        unsigned char finger=[[[touch.handInfo paths] firstObject] pathIdentity];
+        if (!finger) return;
+        UITouchPhase phase;
+        if (touch.isTouchDown) phase=UITouchPhaseBegan;
+        else if (touch.isMove) phase=UITouchPhaseMoved;
+        else if (touch.isCancel) phase=UITouchPhaseCancelled;
+        else if (touch.isLift) phase=UITouchPhaseEnded;
+        else return;
+        CGPoint point=touch.location;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CastDelegate *delegate=(CastDelegate *)UIApplication.sharedApplication.delegate;
+            [(CastWindow *)delegate.window touchAtScreenPoint:point finger:finger phase:phase];
+        });
+    }
+}
 
 void RunHUD(void) {
     @autoreleasepool {
         int token;
         notify_register_dispatch("dev.corner.cast.dismiss",&token,dispatch_get_main_queue(),^(int t){exit(0);});
-        for (NSString *name in @[@"SpringBoardServices",@"GraphicsServices",@"BackBoardServices"]) {
+        for (NSString *name in @[@"SpringBoardServices",@"GraphicsServices",@"BackBoardServices",@"AccessibilityUtilities",@"FrontBoardServices"]) {
             NSString *path=[NSString stringWithFormat:@"/System/Library/PrivateFrameworks/%@.framework/%@",name,name];
             dlopen(path.UTF8String,RTLD_LAZY|RTLD_GLOBAL);
         }
@@ -182,11 +243,13 @@ void RunHUD(void) {
         CALL(GSInitialize,(void));
         CALL(BKSDisplayServicesStart,(void));
         CALL(UIApplicationInitialize,(void));
-        CALL(UIApplicationInstantiateSingleton,(id),CastApplication.class);
+        CALL(UIApplicationInstantiateSingleton,(id),UIApplication.class);
         static CastDelegate *delegate;
         delegate=[CastDelegate new];
         UIApplication.sharedApplication.delegate=delegate;
         [UIApplication.sharedApplication _accessibilityInit];
+        typedef void (*HIDCallback)(void *,void *,CastHIDService,CastHIDEvent);
+        CALL(BKSHIDEventRegisterEventCallback,(HIDCallback),HUDTouch);
         CALL(GSEventInitialize,(Boolean),false);
         CALL(GSEventPushRunLoopMode,(CFStringRef),kCFRunLoopDefaultMode);
         [UIApplication.sharedApplication __completeAndRunAsPlugin];

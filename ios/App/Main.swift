@@ -14,7 +14,7 @@ struct Corner: App {
 
 struct PickerButton: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let v = RPSystemBroadcastPickerView()
+        let v = RPSystemBroadcastPickerView(frame: CGRect(x:0,y:0,width:54,height:54))
         v.preferredExtension = "dev.corner.cast.upload"
         v.showsMicrophoneButton = false
         return v
@@ -76,7 +76,7 @@ struct Setup: View {
                 Button("Lưu vùng và chuẩn bị phát") {
                     guard remote || IPv4Address(host) != nil, !key.isEmpty,
                           rect.width >= 0.02, rect.height >= 0.02,
-                          let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.dev.corner.cast") else {
+                          let url = CastDirectory() else {
                         error = "Kiểm tra IPv4, mã và kích thước vùng."
                         return
                     }

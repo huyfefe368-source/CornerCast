@@ -1,0 +1,8 @@
+Package: dev.corner.cast
+Name: CornerCast
+Version: 0.4.0
+Architecture: iphoneos-arm64e
+Description: Share a selected iPhone screen region to Android
+Maintainer: CornerCast
+Section: Utilities
+Depends: firmware (>= 15.0), uikittools

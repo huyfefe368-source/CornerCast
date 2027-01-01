@@ -18,7 +18,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var connection: NWConnection?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String:NSObject]?) {
-        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.dev.corner.cast"),
+        guard let url = CastDirectory(),
               let p = NSDictionary(contentsOf:url.appendingPathComponent("cast.plist")),
               let host = p["host"] as? String, let bytes = p["key"] as? Data, bytes.count == 16,
               let a = p["crop"] as? [Double], a.count == 4 else {
