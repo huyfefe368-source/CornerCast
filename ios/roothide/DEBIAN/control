@@ -1,6 +1,6 @@
 Package: dev.corner.cast
 Name: CornerCast
-Version: 0.4.1
+Version: 0.4.2
 Architecture: iphoneos-arm64e
 Description: Share a selected iPhone screen region to Android
 Maintainer: CornerCast

@@ -13,12 +13,17 @@ touch "$app/RootHide.marker" "$plugin/RootHide.marker"
 
 # PlugInKit sees the nested extension as a system app extension on the
 # jailbreak. Use RootHide's documented file access entitlements for its IPC.
+cp App/CornerCast.entitlements "$stage/app.plist"
+for key in com.apple.private.coreservices.canmaplsdatabase com.apple.private.MobileContainerManager.allowed; do
+    /usr/libexec/PlistBuddy -c "Add :$key bool true" "$stage/app.plist"
+done
 cp Upload/Upload.entitlements "$stage/upload.plist"
 for key in platform-application com.apple.private.security.no-sandbox \
            com.apple.private.security.storage.AppBundles com.apple.private.security.storage.AppDataContainers; do
     /usr/libexec/PlistBuddy -c "Add :$key bool true" "$stage/upload.plist"
 done
+/usr/libexec/PlistBuddy -c 'Add :com.apple.private.security.container-required string dev.corner.cast.upload' "$stage/upload.plist"
 ldid -S"$stage/upload.plist" "$plugin/Upload"
-rm "$stage/upload.plist"
-ldid -SApp/CornerCast.entitlements "$app/CornerCast"
+ldid -S"$stage/app.plist" "$app/CornerCast"
+rm "$stage/upload.plist" "$stage/app.plist"
 dpkg-deb --root-owner-group -Zgzip --build "$stage" CornerCast-RootHide.deb

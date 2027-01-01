@@ -1,8 +1,5 @@
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-    # RootHide's shell tools use jbroot paths. /rootfs selects the on-device
-    # filesystem that both the app and the ReplayKit process see.
-    install -d -m 700 -o mobile -g mobile /rootfs/private/var/mobile/Library/dev.corner.cast
     uicache -p /Applications/CornerCast.app
 fi

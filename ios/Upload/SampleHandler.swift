@@ -35,7 +35,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastStarted(withSetupInfo setupInfo: [String:NSObject]?) {
         status("ReplayKit đã mở. Đang đọc cấu hình.")
         guard let url = CastDirectory() else {
-            failSetup(1,"ReplayKit không tìm thấy thư mục chia sẻ CornerCast.")
+            failSetup(1,"ReplayKit chưa xác định được thư mục dữ liệu tiện ích.")
             return
         }
 
@@ -46,7 +46,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
                 failSetup(2,"Chưa có vùng đã lưu. Mở CornerCast, nhập mã và nhấn Lưu vùng.")
             } else {
-                failSetup(3,"ReplayKit không đọc được vùng phát (mã (error.code)).")
+                failSetup(3,"ReplayKit không đọc được vùng phát (" + error.domain + " " + String(error.code) + ").")
             }
             return
         }

@@ -82,13 +82,15 @@ struct Setup: View {
                         return
                     }
                     guard let url = CastDirectory() else {
-                        error = "Không mở được thư mục chia sẻ. Trên RootHide, kiểm tra đã cài bản .deb."
+                        error = "Chưa tìm thấy bộ nhớ của tiện ích ReplayKit. Kiểm tra CornerCast có trong danh sách Ghi màn hình."
                         return
                     }
                     let settings: [String:Any] = ["host":remote ? "remote" : host,
                         "key":CastKey(key), "crop":[rect.minX,rect.minY,rect.width,rect.height].map { Double($0) }]
                     do {
                         let bytes = try PropertyListSerialization.data(fromPropertyList:settings,format:.binary,options:0)
+                        try FileManager.default.createDirectory(at:url,withIntermediateDirectories:true,
+                                                                attributes:[.posixPermissions:0o700])
                         let settingsFile = url.appendingPathComponent("cast.plist")
                         try bytes.write(to:settingsFile,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
                         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:settingsFile.path)
