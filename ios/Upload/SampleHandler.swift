@@ -28,14 +28,34 @@ final class SampleHandler: RPBroadcastSampleHandler {
         finishBroadcastWithError(error)
     }
 
+    private func failSetup(_ code: Int, _ message: String) {
+        fail(NSError(domain:"CornerCast",code:code,userInfo:[NSLocalizedDescriptionKey:message]))
+    }
+
     override func broadcastStarted(withSetupInfo setupInfo: [String:NSObject]?) {
         status("ReplayKit đã mở. Đang đọc cấu hình.")
-        guard let url = CastDirectory(),
-              let data = try? Data(contentsOf:url.appendingPathComponent("cast.plist")),
-              let p = (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any],
+        guard let url = CastDirectory() else {
+            failSetup(1,"ReplayKit không tìm thấy thư mục chia sẻ CornerCast.")
+            return
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf:url.appendingPathComponent("cast.plist"))
+        } catch let error as NSError {
+            if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+                failSetup(2,"Chưa có vùng đã lưu. Mở CornerCast, nhập mã và nhấn Lưu vùng.")
+            } else {
+                failSetup(3,"ReplayKit không đọc được vùng phát (mã (error.code)).")
+            }
+            return
+        }
+        guard let p = (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any],
               let host = p["host"] as? String, let bytes = p["key"] as? Data, bytes.count == 16,
-              let a = p["crop"] as? [Double], a.count == 4 else {
-            fail(NSError(domain:"CornerCast",code:1,userInfo:[NSLocalizedDescriptionKey:"Tiện ích chưa đọc được vùng phát. Mở CornerCast, lưu vùng rồi thử lại."]))
+              let a = p["crop"] as? [Double], a.count == 4,
+              a.allSatisfy({ $0.isFinite }), a[2] > 0, a[3] > 0,
+              CGRect(x:0,y:0,width:1,height:1).contains(CGRect(x:a[0],y:a[1],width:a[2],height:a[3])) else {
+            failSetup(4,"Vùng phát đã lưu không hợp lệ. Chọn lại vùng trong CornerCast.")
             return
         }
         key = SymmetricKey(data:bytes)

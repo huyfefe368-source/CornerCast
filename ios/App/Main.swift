@@ -89,9 +89,11 @@ struct Setup: View {
                         "key":CastKey(key), "crop":[rect.minX,rect.minY,rect.width,rect.height].map { Double($0) }]
                     do {
                         let bytes = try PropertyListSerialization.data(fromPropertyList:settings,format:.binary,options:0)
-                        try bytes.write(to:url.appendingPathComponent("cast.plist"),options:.atomic)
+                        let settingsFile = url.appendingPathComponent("cast.plist")
+                        try bytes.write(to:settingsFile,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+                        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:settingsFile.path)
                     } catch let issue {
-                        error = issue.localizedDescription
+                        error = "Chưa lưu được vùng phát · " + issue.localizedDescription
                         return
                     }
                     SetCrop(rect)

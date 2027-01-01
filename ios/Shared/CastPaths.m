@@ -1,18 +1,14 @@
 #import "CastPaths.h"
 
 NSURL *CastDirectory(void) {
-    NSBundle *bundle=NSBundle.mainBundle;
-    NSFileManager *files=NSFileManager.defaultManager;
-    if ([bundle URLForResource:@"RootHide" withExtension:@"marker"]) {
-        NSURL *path=bundle.bundleURL;
-        for (int depth=0; depth<4; ++depth) {
-            NSURL *directory=[path URLByAppendingPathComponent:@".jbroot/var/mobile/Library/CornerCast" isDirectory:YES];
-            BOOL isDirectory=NO;
-            if ([files fileExistsAtPath:directory.path isDirectory:&isDirectory] && isDirectory)
-                return directory;
-            path=path.URLByDeletingLastPathComponent;
-        }
-        return nil;
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *marker = [bundle.bundleURL URLByAppendingPathComponent:@"RootHide.marker"];
+    if ([files fileExistsAtPath:marker.path]) {
+        // The Debian postinstall creates this on the iOS root filesystem.
+        // ReplayKit can be launched without the app's RootHide .jbroot view.
+        return [NSURL fileURLWithPath:@"/private/var/mobile/Library/dev.corner.cast"
+                          isDirectory:YES];
     }
     return [files containerURLForSecurityApplicationGroupIdentifier:@"group.dev.corner.cast"];
 }
