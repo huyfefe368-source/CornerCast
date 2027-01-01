@@ -19,12 +19,15 @@ final class Encoder {
     private let key: SymmetricKey
     private let socket: URLSessionWebSocketTask
     private let fail: (Error) -> Void
+    private let firstAck: () -> Void
+    private var acknowledged = false
     private let slots = DispatchSemaphore(value:2)
 
-    init(key: SymmetricKey, socket: URLSessionWebSocketTask, fail: @escaping (Error) -> Void) {
+    init(key: SymmetricKey, socket: URLSessionWebSocketTask, fail: @escaping (Error) -> Void, firstAck: @escaping () -> Void) {
         self.key = key
         self.socket = socket
         self.fail = fail
+        self.firstAck = firstAck
     }
 
     func feedback() {
@@ -34,6 +37,7 @@ final class Encoder {
             case .failure(let error): self.fail(error)
             case .success(let message):
                 if case .data(let ack) = message {
+                    var report = false
                     self.lock.lock()
                     if ack.count == 1 {
                         self.refresh = true
@@ -41,6 +45,8 @@ final class Encoder {
                         self.window = 6
                         self.baseRTT = 1.0
                     } else if let t = self.flight.removeValue(forKey:ack) {
+                        report = !self.acknowledged
+                        self.acknowledged = true
                         let now = ProcessInfo.processInfo.systemUptime
                         let rtt = now-t
                         // Track propagation separately from excess queueing delay.
@@ -54,6 +60,7 @@ final class Encoder {
                         }
                     }
                     self.lock.unlock()
+                    if report { self.firstAck() }
                 }
                 self.feedback()
             }

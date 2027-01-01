@@ -31,6 +31,8 @@ struct Setup: View {
     @State private var ready = false
     @State private var probe: NWConnection?
     @State private var error = ""
+    @State private var broadcastStatus = ""
+    private let statusUpdates = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     var body: some View {
         NavigationView {
             Form {
@@ -75,9 +77,12 @@ struct Setup: View {
                 }
                 Button("Lưu vùng và chuẩn bị phát") {
                     guard remote || IPv4Address(host) != nil, !key.isEmpty,
-                          rect.width >= 0.02, rect.height >= 0.02,
-                          let url = CastDirectory() else {
+                          rect.width >= 0.02, rect.height >= 0.02 else {
                         error = "Kiểm tra IPv4, mã và kích thước vùng."
+                        return
+                    }
+                    guard let url = CastDirectory() else {
+                        error = "Không mở được thư mục chia sẻ. Trên RootHide, kiểm tra đã cài bản .deb."
                         return
                     }
                     let settings: [String:Any] = ["host":remote ? "remote" : host,
@@ -90,6 +95,10 @@ struct Setup: View {
                         return
                     }
                     SetCrop(rect)
+                    if !UIScreen.main.isCaptured {
+                        broadcastStatus = "Đã lưu. Hãy bắt đầu phát bằng ReplayKit."
+                        try? broadcastStatus.write(to:url.appendingPathComponent("status.txt"),atomically:true,encoding:.utf8)
+                    }
                     error = ""
                     ready = true
                     guard !remote else { return }
@@ -105,6 +114,7 @@ struct Setup: View {
                     if result != 0 { error = "Lỗi HUD #"+String(result) }
                 }
                 Button("Tắt nút nổi") { StopHUD() }
+                if !broadcastStatus.isEmpty { Text(broadcastStatus).foregroundColor(.secondary) }
                 if ready {
                     Text("Nếu nút phát không mở, nhấn giữ Ghi màn hình trong Trung tâm điều khiển và chọn CornerCast.")
                     HStack {
@@ -113,6 +123,12 @@ struct Setup: View {
                     }
                 }
             }.navigationTitle("CornerCast")
+            .onReceive(statusUpdates) { _ in
+                if let url = CastDirectory(),
+                   let status = try? String(contentsOf:url.appendingPathComponent("status.txt"),encoding:.utf8) {
+                    broadcastStatus = status
+                }
+            }
             .onChange(of: rect) { _ in ready = false }
             .onChange(of: wide) { _ in ready = false }
             .onChange(of: key) { _ in ready = false }

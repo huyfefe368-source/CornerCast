@@ -16,13 +16,26 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var connection: NWConnection?
+    private var hasFrames = false
+
+    private func status(_ message: String) {
+        guard let url = CastDirectory()?.appendingPathComponent("status.txt") else { return }
+        try? message.write(to:url,atomically:true,encoding:.utf8)
+    }
+
+    private func fail(_ error: Error) {
+        status("Lỗi phát · " + error.localizedDescription)
+        finishBroadcastWithError(error)
+    }
 
     override func broadcastStarted(withSetupInfo setupInfo: [String:NSObject]?) {
+        status("ReplayKit đã mở. Đang đọc cấu hình.")
         guard let url = CastDirectory(),
-              let p = NSDictionary(contentsOf:url.appendingPathComponent("cast.plist")),
+              let data = try? Data(contentsOf:url.appendingPathComponent("cast.plist")),
+              let p = (try? PropertyListSerialization.propertyList(from:data,format:nil)) as? [String:Any],
               let host = p["host"] as? String, let bytes = p["key"] as? Data, bytes.count == 16,
               let a = p["crop"] as? [Double], a.count == 4 else {
-            finishBroadcastWithError(NSError(domain:"CornerCast",code:1,userInfo:[NSLocalizedDescriptionKey:"Mở CornerCast và lưu vùng trước khi phát."]))
+            fail(NSError(domain:"CornerCast",code:1,userInfo:[NSLocalizedDescriptionKey:"Tiện ích chưa đọc được vùng phát. Mở CornerCast, lưu vùng rồi thử lại."]))
             return
         }
         key = SymmetricKey(data:bytes)
@@ -37,13 +50,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let ws = session.webSocketTask(with: URL(string:"wss://125-253-114-239.sslip.io/cornercast/v1")!)
             ws.maximumMessageSize = 64
             ws.resume()
+            status("Đang mở kết nối tới VPS.")
             var hello = Data([1])
             hello.append(contentsOf: SHA256.hash(data:Data(bytes)))
             ws.send(.data(hello)) { [weak self] error in
-                if let error = error { self?.finishBroadcastWithError(error) }
+                if let error = error { self?.fail(error) }
             }
             encoder = Encoder(key:SymmetricKey(data:Data(bytes)), socket:ws) { [weak self] error in
-                self?.finishBroadcastWithError(error)
+                self?.fail(error)
+            } firstAck: { [weak self] in
+                self?.status("Android đã nhận dữ liệu hình.")
             }
             encoder?.feedback()
             socket = ws
@@ -54,7 +70,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let c = NWConnection(host:NWEndpoint.Host(host),port:49170,using:NWParameters(tls:nil,tcp:tcp))
         connection = c
         c.stateUpdateHandler = { [weak self] state in
-            if case .failed(let e) = state { self?.finishBroadcastWithError(e) }
+            if case .failed(let e) = state { self?.fail(e) }
         }
         c.start(queue:.global(qos:.userInteractive))
     }
@@ -66,6 +82,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
               let key = key, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               slot.wait(timeout:.now()) == .success else { return }
         last = now
+        if !hasFrames {
+            hasFrames = true
+            status("ReplayKit đã có hình. Đang gửi.")
+        }
         var sent = false
         defer { if !sent { slot.signal() } }
         let tag = CMGetAttachment(sampleBuffer,key:RPVideoSampleOrientationKey as CFString,attachmentModeOut:nil) as? NSNumber
@@ -97,11 +117,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         sent = true
         c.send(content:packet,completion:.contentProcessed { [weak self] error in
             self?.slot.signal()
-            if let error = error { self?.finishBroadcastWithError(error) }
+            if let error = error { self?.fail(error) }
         })
     }
 
     override func broadcastFinished() {
+        status("Đã dừng phát.")
         connection?.cancel()
         socket?.cancel(with:.normalClosure, reason:nil)
         session?.invalidateAndCancel()

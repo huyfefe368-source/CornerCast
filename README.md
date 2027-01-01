@@ -4,14 +4,14 @@ Chia sẻ một vùng màn hình iPhone đến cửa sổ nổi trên Android. C
 
 ## Cài đặt và ghép nối
 
-1. Cài cả hai bản 0.3 cùng đợt. APK debug có thể cần gỡ bản cũ nếu báo khác chữ ký. iPhone cần iOS 15 trở lên và TrollStore tương thích. Android cần phiên bản 8 trở lên.
+1. iPhone dùng Dopamine RootHide cài gói **CornerCast-RootHide.deb** bằng Sileo hoặc Zebra khi jailbreak đang hoạt động. Nếu đã cài bản IPA cũ, gỡ bản đó trước để tránh trùng bundle ID. Với iOS tương thích TrollStore, dùng IPA. Android 8 trở lên dùng APK. Android 0.3 vẫn dùng được với iPhone 0.4.
 2. Trên iPhone chọn **Từ xa qua Internet**. Sao chép mã tự tạo hoặc nhập mã riêng, chọn vùng và lưu. Nên dùng mã ngẫu nhiên dài và giữ bí mật. Mã ngắn có thể bị người khác đoán. Mã phân biệt chữ hoa và thường.
 3. Trên Android bật cùng chế độ, nhập đúng mã của iPhone. Nhấn **Kết nối và mở cửa sổ nổi**, cấp quyền vẽ trên ứng dụng khác rồi quay lại nhấn lần nữa.
-4. Trên iPhone nhấn nút phát của ReplayKit. Nếu không thấy, mở Trung tâm điều khiển, nhấn giữ Ghi màn hình và chọn CornerCast. Hình chỉ truyền từ iPhone sang Android. Chiều ngược lại chỉ có gói xác nhận vận chuyển, không truyền hình hay điều khiển.
+4. Trên iPhone nhấn nút phát của ReplayKit. Nếu không thấy, mở Trung tâm điều khiển, nhấn giữ Ghi màn hình và chọn CornerCast. App hiển thị trạng thái ReplayKit, khung hình và xác nhận từ Android. Hình chỉ truyền từ iPhone sang Android. Chiều ngược lại chỉ có gói xác nhận vận chuyển, không truyền hình hay điều khiển.
 5. Nhấn **Bật nút nổi chỉnh vùng** trên iPhone để dùng HUD thử nghiệm. Khi đang ở ứng dụng khác, chạm ✥, kéo tạo hình chữ nhật, nhấn Xong. Quay về CornerCast để tắt nút nổi. Nếu HUD không hoạt động trên phiên bản iOS của máy, chọn vùng trong CornerCast và lưu lại khi đang phát.
 6. Android kéo tiêu đề để di chuyển, kéo ↘ ngang để thay đổi kích thước. Nhấn × để đóng nhận. Dừng phát riêng trên iPhone qua chỉ báo ghi màn hình. Phát lại nếu đổi mã, đổi kết nối hoặc mất mạng.
 
-HUD dùng mã nguồn [TrollSpeed của Lessica](https://github.com/Lessica/TrollSpeed/tree/a609be2) theo MIT, gồm HUDMainWindow và phần khởi tạo, đăng ký cửa sổ, xử lý sự kiện đã sửa. Xem ios/App/HUD/LICENSE-TrollSpeed.txt. Bản này dùng API riêng và quyền nâng cao của TrollStore, không theo dõi thao tác toàn hệ thống. Có thể phải bật lại HUD sau khi khóa máy. Cần kiểm tra trên máy thật.
+HUD dùng mã nguồn [TrollSpeed của Lessica](https://github.com/Lessica/TrollSpeed/tree/a609be2) theo MIT, gồm HUDMainWindow và phần khởi tạo, đăng ký cửa sổ, xử lý sự kiện đã sửa. Xem ios/App/HUD/LICENSE-TrollSpeed.txt. Bản này dùng API riêng và quyền nâng cao của TrollStore, chỉ dùng thao tác chạm bắt đầu trên nút nổi hoặc trong khung chỉnh vùng. Có thể phải bật lại HUD sau khi khóa máy. Cần kiểm tra trên máy thật.
 
 Khi cùng Wi-Fi, có thể tắt chế độ từ xa ở cả hai máy và nhập IPv4 Android trên iPhone. Mạng nội bộ cần cho phép TCP 49170. Không mở cổng này ra Internet.
 
@@ -24,7 +24,7 @@ Khi cùng Wi-Fi, có thể tắt chế độ từ xa ở cả hai máy và nhậ
 
 ## Build và thử nghiệm
 
-GitHub Actions chạy Gradle và XcodeGen, đóng gói IPA bằng ldid. Trong Actions tải hai artifact Android và TrollStore. Mỗi lần build có thể dùng chữ ký debug khác nhau.
+GitHub Actions chạy Gradle và XcodeGen, đóng gói IPA bằng ldid. Trong Actions tải artifact Android, TrollStore hoặc RootHide theo máy. Mỗi lần build có thể dùng chữ ký debug khác nhau.
 
 Chạy relay bằng Python 3.12 với relay/requirements.txt. Đặt reverse proxy TLS cho đường dẫn /cornercast/v1 tới 127.0.0.1:49171, cho phép WebSocket. Nếu tự triển khai cần cập nhật URL ở hai ứng dụng và bài thử. Tệp systemd mẫu dùng /opt/cornercast/server.py.
 
