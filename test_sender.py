@@ -1,5 +1,7 @@
 """Send a moving four-colour test pattern to CornerCast."""
 import getpass
+import hashlib
+import unicodedata
 import io
 import os
 import socket
@@ -25,7 +27,8 @@ def packet(cipher, i):
 
 
 if __name__ == "__main__":
-    aes = AESGCM(bytes.fromhex(getpass.getpass("Mã Android: ")))
+    code = unicodedata.normalize("NFC",getpass.getpass("Mã phát: "))
+    aes = AESGCM(hashlib.pbkdf2_hmac("sha256",code.encode(),b"CornerCast/v3",100000,16))
     with socket.create_connection((sys.argv[1], 49170), 5) as sock:
         for index in range(900):
             sock.sendall(packet(aes, index))

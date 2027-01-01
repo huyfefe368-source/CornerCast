@@ -46,6 +46,36 @@ int StartHUD(void) {
 @interface NSObject (Cast)
 - (void)registerWindowWithContextID:(unsigned)context atLevel:(double)level;
 @end
+// Native event routing adapted from TrollSpeed HUDMainApplication.mm.
+// Restrict interaction to our own window. No global input callback.
+@interface NSObject (CastEvents)
+- (void)_installEventRunLoopSources:(CFRunLoopRef)loop;
+@end
+@interface CastApplication : UIApplication
+@end
+@implementation CastApplication
+- (instancetype)init {
+    self=[super init];
+    if (self) {
+        @try {
+            id dispatcher=[self valueForKey:@"eventDispatcher"];
+            if ([dispatcher respondsToSelector:@selector(_installEventRunLoopSources:)]) {
+                [dispatcher _installEventRunLoopSources:CFRunLoopGetMain()];
+                id fetcher=[NSClassFromString(@"UIEventFetcher") new];
+                if (fetcher) {
+                    [dispatcher setValue:fetcher forKey:@"eventFetcher"];
+                    [fetcher setValue:dispatcher forKey:@"eventFetcherSink"];
+                    [self setValue:fetcher forKey:@"eventFetcher"];
+                }
+            }
+        } @catch (NSException *exception) {
+            NSLog(@"CornerCast HUD: default event routing");
+        }
+    }
+    return self;
+}
+@end
+
 @interface CastWindow : HUDMainWindow
 @property(nonatomic,strong) UIView *bubble;
 @property(nonatomic,strong) UIView *box;
@@ -60,6 +90,11 @@ int StartHUD(void) {
 - (void)edit {
     self.editing=YES;
     self.bubble.hidden=YES;
+    NSArray *r=[NSArray arrayWithContentsOfURL:cropFile()];
+    if (r.count==4) {
+        CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
+        self.box.frame=CGRectMake([r[0] doubleValue]*w,[r[1] doubleValue]*h,[r[2] doubleValue]*w,[r[3] doubleValue]*h);
+    }
     self.box.hidden=NO;
     self.apply.hidden=NO;
 }
@@ -147,7 +182,7 @@ void RunHUD(void) {
         CALL(GSInitialize,(void));
         CALL(BKSDisplayServicesStart,(void));
         CALL(UIApplicationInitialize,(void));
-        CALL(UIApplicationInstantiateSingleton,(id),UIApplication.class);
+        CALL(UIApplicationInstantiateSingleton,(id),CastApplication.class);
         static CastDelegate *delegate;
         delegate=[CastDelegate new];
         UIApplication.sharedApplication.delegate=delegate;

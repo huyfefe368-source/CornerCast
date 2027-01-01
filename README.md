@@ -4,19 +4,22 @@ Chia sẻ một vùng màn hình iPhone đến cửa sổ nổi trên Android. C
 
 ## Cài đặt và ghép nối
 
-1. Cài APK Android 8 trở lên. Nếu máy báo xung đột chữ ký với APK debug cũ, gỡ bản cũ trước.
-2. Bật **Từ xa qua Internet**, nhấn **Bật cửa sổ nổi**, cấp quyền hiển thị trên ứng dụng khác, quay lại và nhấn bật lần nữa.
-3. Cài IPA bằng TrollStore trên iPhone iOS 15 trở lên có TrollStore tương thích. Bật **Từ xa qua Internet** và nhập mã 32 ký tự từ Android. Giữ kín mã. Mã đổi khi tiến trình Android khởi động lại.
-4. Chọn chiều màn hình của app cần chia sẻ. Kéo trên sơ đồ hoặc nhấn nút chọn góc. Nhấn lưu rồi xác nhận phát bằng ReplayKit. Mở ứng dụng muốn chia sẻ.
-5. Trên Android kéo tiêu đề để di chuyển, kéo ↘ ngang để đổi kích thước. Nhấn × để đóng cửa sổ nhận. **Dừng phát riêng trên iPhone** qua chỉ báo ghi màn hình. Dừng trước khi thay vùng hoặc đổi chế độ. Phát lại nếu iPhone mất kết nối.
+1. Cài cả hai bản 0.3 cùng đợt. APK debug có thể cần gỡ bản cũ nếu báo khác chữ ký. iPhone cần iOS 15 trở lên và TrollStore tương thích. Android cần phiên bản 8 trở lên.
+2. Trên iPhone chọn **Từ xa qua Internet**. Sao chép mã tự tạo hoặc nhập mã riêng, chọn vùng và lưu. Nên dùng mã ngẫu nhiên dài và giữ bí mật. Mã ngắn có thể bị người khác đoán. Mã phân biệt chữ hoa và thường.
+3. Trên Android bật cùng chế độ, nhập đúng mã của iPhone. Nhấn **Kết nối và mở cửa sổ nổi**, cấp quyền vẽ trên ứng dụng khác rồi quay lại nhấn lần nữa.
+4. Trên iPhone nhấn nút phát của ReplayKit. Nếu không thấy, mở Trung tâm điều khiển, nhấn giữ Ghi màn hình và chọn CornerCast. Hình chỉ truyền từ iPhone sang Android. Chiều ngược lại chỉ có gói xác nhận vận chuyển, không truyền hình hay điều khiển.
+5. Nhấn **Bật nút nổi chỉnh vùng** trên iPhone để dùng HUD thử nghiệm. Khi đang ở ứng dụng khác, chạm ✥, kéo tạo hình chữ nhật, nhấn Xong. Quay về CornerCast để tắt nút nổi. Nếu HUD không hoạt động trên phiên bản iOS của máy, chọn vùng trong CornerCast và lưu lại khi đang phát.
+6. Android kéo tiêu đề để di chuyển, kéo ↘ ngang để thay đổi kích thước. Nhấn × để đóng nhận. Dừng phát riêng trên iPhone qua chỉ báo ghi màn hình. Phát lại nếu đổi mã, đổi kết nối hoặc mất mạng.
+
+HUD dùng mã nguồn [TrollSpeed của Lessica](https://github.com/Lessica/TrollSpeed/tree/a609be2) theo MIT, gồm HUDMainWindow và phần khởi tạo, đăng ký cửa sổ, xử lý sự kiện đã sửa. Xem ios/App/HUD/LICENSE-TrollSpeed.txt. Bản này dùng API riêng và quyền nâng cao của TrollStore, không theo dõi thao tác toàn hệ thống. Có thể phải bật lại HUD sau khi khóa máy. Cần kiểm tra trên máy thật.
 
 Khi cùng Wi-Fi, có thể tắt chế độ từ xa ở cả hai máy và nhập IPv4 Android trên iPhone. Mạng nội bộ cần cho phép TCP 49170. Không mở cổng này ra Internet.
 
 ## Hiệu năng và quyền riêng tư
 
 - Qua Internet, iOS cắt ảnh trước khi nén H.264 bằng VideoToolbox, tối đa 1280 px cạnh dài và mục tiêu 60 fps. Không dùng B-frame. MediaCodec trên Android bật chế độ độ trễ thấp nếu thiết bị hỗ trợ. Bitrate tự điều chỉnh trong khoảng 0,8–6 Mbps. 6 Mbps tương đương khoảng 2,7 GB mỗi giờ ở mỗi máy, chưa tính giao thức.
-- Wi-Fi nội bộ dùng JPEG tối đa 960 px và khoảng 30 fps. FPS thực tế phụ thuộc ReplayKit, nhiệt độ máy và mạng. Không cam kết độ trễ. Chọn đúng góc nhỏ để tăng mật độ chi tiết. Khi đổi chiều, phát có thể tạm đứng và bên nhận có thể giữ hình cũ.
-- AES-GCM bảo vệ nội dung từng khung hình. VPS chuyển tiếp qua WSS trên cổng 443, ghép phiên bằng SHA-256 của mã và không ghi video ra đĩa. VPS thấy địa chỉ mạng, mã định danh phòng, thời điểm và kích thước gói. Tránh để lộ mã ghép nối và thông báo riêng tư trong vùng phát. Nội dung được hệ thống bảo vệ có thể bị che.
+- Wi-Fi nội bộ dùng JPEG tối đa 960 px và khoảng 30 fps. FPS thực tế phụ thuộc ReplayKit, nhiệt độ máy và mạng. Không cam kết độ trễ. Chọn đúng góc nhỏ để tăng mật độ chi tiết. Khi xoay máy hãy kiểm tra lại vùng phát.
+- AES-GCM bảo vệ nội dung từng khung hình. VPS chuyển tiếp qua WSS trên cổng 443, ghép phiên bằng SHA-256 của khóa dẫn xuất bằng PBKDF2 và không ghi video ra đĩa. VPS thấy địa chỉ mạng, mã định danh phòng, thời điểm và kích thước gói. Tránh để lộ mã ghép nối và thông báo riêng tư trong vùng phát. Nội dung được hệ thống bảo vệ có thể bị che.
 - Mỗi phòng có một bên phát, một bên nhận. Máy chủ thử nghiệm giới hạn số kết nối và lưu lượng. Dịch vụ phụ thuộc VPS đang chạy và tên miền được cấu hình trong hai app.
 
 ## Build và thử nghiệm

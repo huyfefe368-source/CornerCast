@@ -29,6 +29,8 @@ targets:
     info:
       path: App/Info.plist
       properties:
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Truyền vùng màn hình đến Android qua Wi-Fi.
   Upload:
@@ -45,6 +47,8 @@ targets:
     info:
       path: Upload/Info.plist
       properties:
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "3"
         CFBundleDisplayName: CornerCast
         NSLocalNetworkUsageDescription: Gửi hình ảnh tới Android.
         NSExtension:
