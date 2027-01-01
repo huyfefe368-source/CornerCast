@@ -36,14 +36,22 @@ public class Main extends Activity {
         scroll.addView(page);
         setContentView(scroll);
         label("CornerCast",34);
+        Switch remote = new Switch(this);
+        remote.setText("Từ xa qua Internet");
+        remote.setChecked(true);
+        page.addView(remote);
         address = label("",20);
-        label("Nhập IP Wi-Fi và mã này trên iPhone. Giữ kín mã ghép nối.",16);
+        address.setVisibility(android.view.View.GONE);
+        remote.setOnCheckedChangeListener((v,on) -> address.setVisibility(on ? android.view.View.GONE : android.view.View.VISIBLE));
+        label("Chọn cùng chế độ trên iPhone và nhập mã bên dưới. Dừng nhận trước khi đổi chế độ.",16);
         label(code,19).setTextIsSelectable(true);
+        button("Sao chép mã").setOnClickListener(v -> getSystemService(ClipboardManager.class)
+            .setPrimaryClip(ClipData.newPlainText("CornerCast",code)));
         Intent receiver = new Intent(this,Receiver.class);
         button("Bật cửa sổ nổi").setOnClickListener(v -> {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+getPackageName())));
-            } else startForegroundService(receiver);
+            } else startForegroundService(receiver.putExtra("remote",remote.isChecked()));
         });
         button("Dừng nhận").setOnClickListener(v -> stopService(receiver));
         label("Sau khi cấp quyền, quay lại và nhấn bật lần nữa. Kéo thanh trên để di chuyển, kéo ↘ để đổi kích thước.",16);

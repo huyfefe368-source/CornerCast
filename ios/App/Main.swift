@@ -17,6 +17,7 @@ struct PickerButton: UIViewRepresentable {
 }
 
 struct Setup: View {
+    @State private var remote = true
     @State private var host = ""
     @State private var key = ""
     @State private var rect = CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
@@ -27,8 +28,11 @@ struct Setup: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("Android • cùng Wi-Fi") {
-                    TextField("IPv4 của Android", text: $host).keyboardType(.numbersAndPunctuation)
+                Section("Kết nối Android") {
+                    Toggle("Từ xa qua Internet", isOn: $remote)
+                    if !remote {
+                        TextField("IPv4 của Android", text: $host).keyboardType(.numbersAndPunctuation)
+                    }
                     SecureField("Mã ghép nối 32 ký tự", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Section("Kéo từ góc này đến góc kia để chọn vùng") {
@@ -59,24 +63,25 @@ struct Setup: View {
                     }.buttonStyle(.borderless)
                 }
                 Button("Lưu vùng và chuẩn bị phát") {
-                    guard IPv4Address(host) != nil, key.range(of:"^[a-fA-F0-9]{32}$",options:.regularExpression) != nil,
+                    guard remote || IPv4Address(host) != nil, key.range(of:"^[a-fA-F0-9]{32}$",options:.regularExpression) != nil,
                           rect.width >= 0.02, rect.height >= 0.02,
                           let prefs = UserDefaults(suiteName:"group.dev.corner.cast") else {
                         error = "Kiểm tra IPv4, mã và kích thước vùng."
                         return
                     }
-                    prefs.set(host, forKey:"host")
+                    prefs.set(remote ? "remote" : host, forKey:"host")
                     prefs.set(key, forKey:"key")
                     prefs.set([rect.minX,rect.minY,rect.width,rect.height].map { Double($0) }, forKey:"crop")
                     prefs.set(wide, forKey:"wide")
                     prefs.synchronize()
+                    error = ""
+                    ready = true
+                    guard !remote else { return }
                     probe?.cancel()
                     let c = NWConnection(host: NWEndpoint.Host(host), port: 49170, using:.udp)
                     probe = c
                     c.start(queue:.global())
                     c.send(content:Data([0]), completion:.contentProcessed { _ in c.cancel() })
-                    error = ""
-                    ready = true
                 }
                 Text(error).foregroundColor(.red)
                 if ready {
@@ -89,6 +94,7 @@ struct Setup: View {
             .onChange(of: rect) { _ in ready = false }
             .onChange(of: wide) { _ in ready = false }
             .onChange(of: key) { _ in ready = false }
+            .onChange(of: remote) { _ in ready = false }
             .onChange(of: host) { _ in ready = false }
         }
     }

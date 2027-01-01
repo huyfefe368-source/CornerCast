@@ -1,6 +1,10 @@
 package dev.corner;
 
 import android.app.*;
+import okhttp3.*;
+import okio.ByteString;
+import java.security.MessageDigest;
+import java.util.concurrent.TimeUnit;
 import android.content.Intent;
 import android.graphics.*;
 import android.os.*;
@@ -25,7 +29,24 @@ public class Receiver extends Service {
     private final AtomicBoolean pending = new AtomicBoolean();
 
     public IBinder onBind(Intent intent) { return null; }
-    public int onStartCommand(Intent i,int flags,int id) { return START_NOT_STICKY; }
+    private boolean started;
+    private WebSocket ws;
+    private OkHttpClient http;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final byte[] key = new byte[16];
+
+    public int onStartCommand(Intent intent,int flags,int id) {
+        if (!started) {
+            started = true;
+            for (int i=0;i<16;i++)
+                key[i]=(byte)Integer.parseInt(Main.code.substring(i*2,i*2+2),16);
+            if (intent.getBooleanExtra("remote",true)) {
+                http = new OkHttpClient.Builder().pingInterval(15,TimeUnit.SECONDS).build();
+                connect();
+            } else new Thread(this::listen).start();
+        }
+        return START_NOT_STICKY;
+    }
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
 
     public void onCreate() {
@@ -59,7 +80,6 @@ public class Receiver extends Service {
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         panel.addView(image,-1,-1);
         wm.addView(panel,params);
-        new Thread(this::listen).start();
     }
 
     private TextView control(LinearLayout bar,String text) {
@@ -103,10 +123,67 @@ public class Receiver extends Service {
         });
     }
 
+    private void show(Cipher cipher, byte[] packet) throws Exception {
+        int n = packet.length;
+        cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,packet,0,12));
+        byte[] jpg=cipher.doFinal(packet,12,n-12);
+        if (!pending.compareAndSet(false,true)) return;
+        Bitmap frame=BitmapFactory.decodeByteArray(jpg,0,jpg.length);
+        image.post(() -> {
+            pending.set(false);
+            if (stopped || frame==null) return;
+            float r=(float)frame.getHeight()/frame.getWidth();
+            if (ratio!=r) { ratio=r; layout(); }
+            title.setText("● Trực tiếp");
+            image.setImageBitmap(frame);
+        });
+    }
+
+    private void connect() {
+        if (stopped) return;
+        title.setText("Đang kết nối");
+        Request request = new Request.Builder().url("wss://125-253-114-239.sslip.io/cornercast/v1").build();
+        ws = http.newWebSocket(request,new WebSocketListener() {
+            private Cipher cipher;
+            @Override public void onOpen(WebSocket socket, Response response) {
+                try {
+                    cipher=Cipher.getInstance("AES/GCM/NoPadding");
+                    byte[] hello=new byte[33];
+                    System.arraycopy(MessageDigest.getInstance("SHA-256").digest(key),0,hello,1,32);
+                    socket.send(ByteString.of(hello));
+                } catch (Exception e) { socket.cancel(); }
+            }
+            @Override public void onMessage(WebSocket socket, ByteString data) {
+                if (data.size()==1) {
+                    handler.post(() -> {
+                        if (socket!=ws || stopped) return;
+                        title.setText("Chờ iPhone");
+                        image.setImageDrawable(null);
+                    });
+                    return;
+                }
+                if (data.size()<29 || data.size()>3000000) { socket.cancel(); return; }
+                try { show(cipher,data.toByteArray()); }
+                catch (Exception e) { socket.cancel(); }
+            }
+            private void retry(WebSocket socket) {
+                handler.post(() -> {
+                    if (socket!=ws || stopped) return;
+                    ws=null;
+                    image.setImageDrawable(null);
+                    title.setText("Thử lại…");
+                    handler.postDelayed(Receiver.this::connect,2500);
+                });
+            }
+            @Override public void onClosing(WebSocket socket,int code,String reason) {
+                socket.close(1000,null);
+                retry(socket);
+            }
+            @Override public void onFailure(WebSocket socket,Throwable t,Response response) { retry(socket); }
+        });
+    }
+
     private void listen() {
-        byte[] key = new byte[16];
-        for (int i=0;i<16;i++)
-            key[i]=(byte)Integer.parseInt(Main.code.substring(i*2,i*2+2),16);
         try (ServerSocket listener = new ServerSocket(49170)) {
             server=listener;
             while (!stopped) {
@@ -120,18 +197,7 @@ public class Receiver extends Service {
                         if (n<29 || n>3000000) break;
                         byte[] packet=new byte[n];
                         in.readFully(packet);
-                        cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,packet,0,12));
-                        byte[] jpg=cipher.doFinal(packet,12,n-12);
-                        if (!pending.compareAndSet(false,true)) continue;
-                        Bitmap frame=BitmapFactory.decodeByteArray(jpg,0,jpg.length);
-                        image.post(() -> {
-                            pending.set(false);
-                            if (stopped || frame==null) return;
-                            float r=(float)frame.getHeight()/frame.getWidth();
-                            if (ratio!=r) { ratio=r; layout(); }
-                            title.setText("● Trực tiếp");
-                            image.setImageBitmap(frame);
-                        });
+                        show(cipher,packet);
                     }
                 } catch (Exception ignored) {
                     if (listener.isClosed()) break;
@@ -148,6 +214,9 @@ public class Receiver extends Service {
 
     public void onDestroy() {
         stopped=true;
+        handler.removeCallbacksAndMessages(null);
+        if (ws!=null) ws.cancel();
+        if (http!=null) http.connectionPool().evictAll();
         try { if (server!=null) server.close(); } catch (IOException ignored) {}
         try { if (client!=null) client.close(); } catch (IOException ignored) {}
         wm.removeView(panel);

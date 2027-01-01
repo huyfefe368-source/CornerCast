@@ -11,6 +11,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var crop = CGRect.zero
     private var wide = false
     private var key: SymmetricKey?
+    private var socket: URLSessionWebSocketTask?
+    private var session: URLSession?
     private var connection: NWConnection?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String:NSObject]?) {
@@ -25,6 +27,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
         key = SymmetricKey(data:Data(bytes))
         crop = CGRect(x:a[0],y:a[1],width:a[2],height:a[3])
         wide = p.bool(forKey:"wide")
+        if host == "remote" {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 20
+            config.timeoutIntervalForResource = 86400
+            let session = URLSession(configuration:config)
+            self.session = session
+            let ws = session.webSocketTask(with: URL(string:"wss://125-253-114-239.sslip.io/cornercast/v1")!)
+            ws.maximumMessageSize = 64
+            ws.resume()
+            var hello = Data([1])
+            hello.append(contentsOf: SHA256.hash(data:Data(bytes)))
+            ws.send(.data(hello)) { [weak self] error in
+                if let error = error { self?.finishBroadcastWithError(error) }
+            }
+            socket = ws
+            return
+        }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let c = NWConnection(host:NWEndpoint.Host(host),port:49170,using:NWParameters(tls:nil,tcp:tcp))
@@ -37,7 +56,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with type: RPSampleBufferType) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard type == .video, now-last >= 0.032, let c = connection, case .ready = c.state,
+        guard type == .video, now-last >= (socket == nil ? 0.032 : 0.040),
+              socket != nil || connection?.state == .ready,
               let key = key, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               slot.wait(timeout:.now()) == .success else { return }
         last = now
@@ -49,12 +69,21 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard (e.width > e.height) == wide else { return }
         let area = CGRect(x:e.minX+ceil(crop.minX*e.width),y:e.minY+ceil((1-crop.maxY)*e.height),
                           width:floor(crop.width*e.width)-1,height:floor(crop.height*e.height)-1)
-        let scale = min(1,960/max(area.width,area.height))
+        let scale = min(1,(socket == nil ? 960 : 720)/max(area.width,area.height))
         let part = image.cropped(to:area).transformed(by:CGAffineTransform(translationX:-area.minX,y:-area.minY))
             .transformed(by:CGAffineTransform(scaleX:scale,y:scale))
         let quality = CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String)
-        guard let jpeg = context.jpegRepresentation(of:part,colorSpace:CGColorSpaceCreateDeviceRGB(),options:[quality:0.67]),
+        guard let jpeg = context.jpegRepresentation(of:part,colorSpace:CGColorSpaceCreateDeviceRGB(),options:[quality:socket == nil ? 0.67 : 0.53]),
               let data = try? AES.GCM.seal(jpeg,using:key).combined else { return }
+        if let ws = socket {
+            sent = true
+            ws.send(.data(data)) { [weak self] error in
+                self?.slot.signal()
+                if let error = error { self?.finishBroadcastWithError(error) }
+            }
+            return
+        }
+        guard let c = connection else { return }
         var count = UInt32(data.count).bigEndian
         var packet = Data(bytes:&count,count:4)
         packet.append(data)
@@ -65,5 +94,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         })
     }
 
-    override func broadcastFinished() { connection?.cancel() }
+    override func broadcastFinished() {
+        connection?.cancel()
+        socket?.cancel(with:.normalClosure, reason:nil)
+        session?.invalidateAndCancel()
+    }
 }
