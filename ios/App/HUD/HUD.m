@@ -63,8 +63,12 @@ typedef struct __IOHIDService *CastHIDService;
 @interface NSObject (CastHand)
 - (NSArray *)paths;
 - (unsigned char)pathIdentity;
-- (void)setHandler:(id)handler;
+@end
+@interface FBSOrientationUpdate : NSObject
 - (long long)orientation;
+@end
+@interface FBSOrientationObserver : NSObject
+- (void)setHandler:(void (^)(FBSOrientationUpdate *))handler;
 @end
 
 @interface CastWindow : HUDMainWindow
@@ -186,7 +190,7 @@ typedef struct __IOHIDService *CastHIDService;
 @interface CastDelegate : UIResponder<UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) id host;
-@property(nonatomic,strong) id orientationObserver;
+@property(nonatomic,strong) FBSOrientationObserver *orientationObserver;
 @end
 @implementation CastDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -201,7 +205,7 @@ typedef struct __IOHIDService *CastHIDService;
     [self.host registerWindowWithContextID:w._contextId atLevel:w.windowLevel];
     self.orientationObserver=[NSClassFromString(@"FBSOrientationObserver") new];
     __weak CastWindow *weakWindow=w;
-    [self.orientationObserver setHandler:^(id update) {
+    [self.orientationObserver setHandler:^(FBSOrientationUpdate *update) {
         UIInterfaceOrientation orientation=(UIInterfaceOrientation)[update orientation];
         dispatch_async(dispatch_get_main_queue(),^{ [weakWindow rotate:orientation]; });
     }];
