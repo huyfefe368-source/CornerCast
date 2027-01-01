@@ -1,0 +1,42 @@
+name: CornerCast
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle -p android assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android
+          path: android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: ios
+        run: |
+          brew install xcodegen ldid
+          xcodegen generate
+          xcodebuild -project CornerCast.xcodeproj -scheme CornerCast -configuration Release -sdk iphoneos -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R out/Build/Products/Release-iphoneos/CornerCast.app Payload/
+          app=Payload/CornerCast.app
+          ldid -SUpload/Upload.entitlements "$app/PlugIns/Upload.appex/Upload"
+          ldid -SApp/CornerCast.entitlements "$app/CornerCast"
+          zip -qry CornerCast.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrollStore
+          path: ios/CornerCast.ipa
+          if-no-files-found: error
