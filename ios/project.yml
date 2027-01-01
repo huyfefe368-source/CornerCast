@@ -16,9 +16,16 @@ targets:
       path: App/CornerCast.entitlements
       properties:
         application-identifier: dev.corner.cast
+        com.apple.QuartzCore.displayable-context: true
+        com.apple.QuartzCore.secure-mode: true
+        com.apple.backboard.client: true
+        com.apple.springboard.accessibility-window-hosting: true
+        com.apple.private.security.no-sandbox: true
+        platform-application: true
         com.apple.security.application-groups: [group.dev.corner.cast]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: dev.corner.cast
+      SWIFT_OBJC_BRIDGING_HEADER: App/HUD/Bridge.h
     info:
       path: App/Info.plist
       properties:
@@ -38,6 +45,7 @@ targets:
     info:
       path: Upload/Info.plist
       properties:
+        CFBundleDisplayName: CornerCast
         NSLocalNetworkUsageDescription: Gửi hình ảnh tới Android.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload

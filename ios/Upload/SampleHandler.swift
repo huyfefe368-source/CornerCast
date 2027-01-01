@@ -9,7 +9,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let slot = DispatchSemaphore(value:1)
     private var last = 0.0
     private var crop = CGRect.zero
-    private var wide = false
+    private var region: URL?
+    private var checked = 0.0
     private var key: SymmetricKey?
     private var encoder: Encoder?
     private var socket: URLSessionWebSocketTask?
@@ -17,17 +18,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var connection: NWConnection?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String:NSObject]?) {
-        guard let p = UserDefaults(suiteName:"group.dev.corner.cast"),
-              let host = p.string(forKey:"host"), let hex = p.string(forKey:"key"),
-              let a = p.array(forKey:"crop") as? [Double], a.count == 4 else {
+        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.dev.corner.cast"),
+              let p = NSDictionary(contentsOf:url.appendingPathComponent("cast.plist")),
+              let host = p["host"] as? String, let bytes = p["key"] as? Data, bytes.count == 16,
+              let a = p["crop"] as? [Double], a.count == 4 else {
             finishBroadcastWithError(NSError(domain:"CornerCast",code:1,userInfo:[NSLocalizedDescriptionKey:"Mở CornerCast và lưu vùng trước khi phát."]))
             return
         }
-        let bytes = stride(from:0,to:hex.count,by:2).compactMap { UInt8(hex.dropFirst($0).prefix(2),radix:16) }
-        guard bytes.count == 16 else { return }
-        key = SymmetricKey(data:Data(bytes))
+        key = SymmetricKey(data:bytes)
         crop = CGRect(x:a[0],y:a[1],width:a[2],height:a[3])
-        wide = p.bool(forKey:"wide")
+        region = url.appendingPathComponent("region.plist")
         if host == "remote" {
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForRequest = 20
@@ -71,7 +71,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let tag = CMGetAttachment(sampleBuffer,key:RPVideoSampleOrientationKey as CFString,attachmentModeOut:nil) as? NSNumber
         let image = CIImage(cvPixelBuffer:buffer).oriented(forExifOrientation:tag?.int32Value ?? 1)
         let e = image.extent
-        guard (e.width > e.height) == wide else { return }
+        if now-checked > 0.15, let url = region {
+            checked = now
+            if let a = NSArray(contentsOf:url) as? [Double], a.count == 4 {
+                let r = CGRect(x:a[0],y:a[1],width:a[2],height:a[3])
+                if r.width > 0 && r.height > 0 && CGRect(x:0,y:0,width:1,height:1).contains(r) { crop = r }
+            }
+        }
         let area = CGRect(x:e.minX+ceil(crop.minX*e.width),y:e.minY+ceil((1-crop.maxY)*e.height),
                           width:floor(crop.width*e.width)-1,height:floor(crop.height*e.height)-1)
         let scale = min(1,(socket == nil ? 960 : 1280)/max(area.width,area.height))

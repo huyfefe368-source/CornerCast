@@ -2,7 +2,13 @@ import SwiftUI
 import ReplayKit
 import Network
 
-@main struct Corner: App {
+@main struct Launch {
+    static func main() {
+        if CommandLine.arguments.contains("-hud") { RunHUD() }
+        else { Corner.main() }
+    }
+}
+struct Corner: App {
     var body: some Scene { WindowGroup { Setup() } }
 }
 
@@ -19,7 +25,7 @@ struct PickerButton: UIViewRepresentable {
 struct Setup: View {
     @State private var remote = true
     @State private var host = ""
-    @State private var key = ""
+    @State private var key = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
     @State private var rect = CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
     @State private var wide = false
     @State private var ready = false
@@ -28,12 +34,17 @@ struct Setup: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("Kết nối Android") {
+                Section("Phát từ iPhone → Android") {
                     Toggle("Từ xa qua Internet", isOn: $remote)
                     if !remote {
                         TextField("IPv4 của Android", text: $host).keyboardType(.numbersAndPunctuation)
                     }
-                    SecureField("Mã ghép nối 32 ký tự", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Nhập mã phát tùy ý", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    HStack {
+                        Button("Sao chép mã") { UIPasteboard.general.string = key }
+                        Spacer()
+                        Button("Mã mới") { key = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased() }
+                    }.buttonStyle(.borderless)
                 }
                 Section("Kéo từ góc này đến góc kia để chọn vùng") {
                     Toggle("Màn hình ngang", isOn: $wide)
@@ -63,17 +74,22 @@ struct Setup: View {
                     }.buttonStyle(.borderless)
                 }
                 Button("Lưu vùng và chuẩn bị phát") {
-                    guard remote || IPv4Address(host) != nil, key.range(of:"^[a-fA-F0-9]{32}$",options:.regularExpression) != nil,
+                    guard remote || IPv4Address(host) != nil, !key.isEmpty,
                           rect.width >= 0.02, rect.height >= 0.02,
-                          let prefs = UserDefaults(suiteName:"group.dev.corner.cast") else {
+                          let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.dev.corner.cast") else {
                         error = "Kiểm tra IPv4, mã và kích thước vùng."
                         return
                     }
-                    prefs.set(remote ? "remote" : host, forKey:"host")
-                    prefs.set(key, forKey:"key")
-                    prefs.set([rect.minX,rect.minY,rect.width,rect.height].map { Double($0) }, forKey:"crop")
-                    prefs.set(wide, forKey:"wide")
-                    prefs.synchronize()
+                    let settings: [String:Any] = ["host":remote ? "remote" : host,
+                        "key":CastKey(key), "crop":[rect.minX,rect.minY,rect.width,rect.height].map { Double($0) }]
+                    do {
+                        let bytes = try PropertyListSerialization.data(fromPropertyList:settings,format:.binary,options:0)
+                        try bytes.write(to:url.appendingPathComponent("cast.plist"),options:.atomic)
+                    } catch let issue {
+                        error = issue.localizedDescription
+                        return
+                    }
+                    SetCrop(rect)
                     error = ""
                     ready = true
                     guard !remote else { return }
@@ -83,11 +99,17 @@ struct Setup: View {
                     c.start(queue:.global())
                     c.send(content:Data([0]), completion:.contentProcessed { _ in c.cancel() })
                 }
-                Text(error).foregroundColor(.red)
+                if !error.isEmpty { Text(error).foregroundColor(.red) }
+                Button("Bật nút nổi chỉnh vùng") {
+                    let result = StartHUD()
+                    if result != 0 { error = "Lỗi HUD #"+String(result) }
+                }
+                Button("Tắt nút nổi") { StopHUD() }
                 if ready {
+                    Text("Nếu nút phát không mở, nhấn giữ Ghi màn hình trong Trung tâm điều khiển và chọn CornerCast.")
                     HStack {
-                        Text("Nhấn để phát vùng đã lưu")
-                        PickerButton().frame(width:54,height:54).background(Color.white).cornerRadius(12)
+                        Text("Bắt đầu phát")
+                        PickerButton().frame(width:54,height:54).environment(\.colorScheme,.light).background(Color.white).cornerRadius(12)
                     }
                 }
             }.navigationTitle("CornerCast")

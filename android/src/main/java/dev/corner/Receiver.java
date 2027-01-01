@@ -40,8 +40,15 @@ public class Receiver extends Service {
     public int onStartCommand(Intent intent,int flags,int id) {
         if (!started) {
             started = true;
-            for (int i=0;i<16;i++)
-                key[i]=(byte)Integer.parseInt(Main.code.substring(i*2,i*2+2),16);
+            String code=intent.getStringExtra("code");
+            if (code==null || code.isEmpty()) { stopSelf(); return START_NOT_STICKY; }
+            try {
+                PBEKeySpec spec=new PBEKeySpec(java.text.Normalizer.normalize(code,java.text.Normalizer.Form.NFC).toCharArray(),
+                    "CornerCast/v3".getBytes(java.nio.charset.StandardCharsets.UTF_8),100000,128);
+                byte[] raw=javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+                System.arraycopy(raw,0,key,0,16);
+                spec.clearPassword();
+            } catch (Exception e) { title.setText("Lỗi mã"); return START_NOT_STICKY; }
             if (intent.getBooleanExtra("remote",true)) {
                 panel.removeView(image);
                 screen=new SurfaceView(this);

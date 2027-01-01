@@ -10,7 +10,7 @@ import java.net.*;
 import java.util.*;
 
 public class Main extends Activity {
-    static final String code = UUID.randomUUID().toString().replace("-", "");
+
     LinearLayout page;
     TextView address;
     TextView label(String s, int size) {
@@ -43,15 +43,22 @@ public class Main extends Activity {
         address = label("",20);
         address.setVisibility(android.view.View.GONE);
         remote.setOnCheckedChangeListener((v,on) -> address.setVisibility(on ? android.view.View.GONE : android.view.View.VISIBLE));
-        label("Chọn cùng chế độ trên iPhone và nhập mã bên dưới. Dừng nhận trước khi đổi chế độ.",16);
-        label(code,19).setTextIsSelectable(true);
-        button("Sao chép mã").setOnClickListener(v -> getSystemService(ClipboardManager.class)
-            .setPrimaryClip(ClipData.newPlainText("CornerCast",code)));
+        label("Nhập mã do iPhone tạo để xem màn hình.",16);
+        EditText code = new EditText(this);
+        code.setHint("Mã phát của iPhone");
+        code.setSingleLine(true);
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        page.addView(code);
         Intent receiver = new Intent(this,Receiver.class);
-        button("Bật cửa sổ nổi").setOnClickListener(v -> {
+        button("Kết nối và mở cửa sổ nổi").setOnClickListener(v -> {
+            String text=code.getText().toString();
+            if (text.isEmpty()) { code.setError("Nhập mã phát"); return; }
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:"+getPackageName())));
-            } else startForegroundService(receiver.putExtra("remote",remote.isChecked()));
+            } else {
+                stopService(receiver);
+                startForegroundService(receiver.putExtra("remote",remote.isChecked()).putExtra("code", text));
+            }
         });
         button("Dừng nhận").setOnClickListener(v -> stopService(receiver));
         label("Sau khi cấp quyền, quay lại và nhấn bật lần nữa. Kéo thanh trên để di chuyển, kéo ↘ để đổi kích thước.",16);

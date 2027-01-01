@@ -5,6 +5,7 @@ import CryptoKit
 
 // Limit the encoder and the number of frames crossing the network independently.
 final class Encoder {
+    private var dimensions = CGSize.zero
     private var session: VTCompressionSession?
     private let lock = NSLock()
     private var flight = [Data:Double]()
@@ -87,13 +88,20 @@ final class Encoder {
         }
         let full = flight.count >= window
         let target = budget
-        let sync = refresh || now-lastSync >= 1
+        var sync = refresh || now-lastSync >= 1
         lock.unlock()
         guard !full, slots.wait(timeout:.now()) == .success else { return }
         var submitted = false
         defer { if !submitted { slots.signal() } }
         let w = max(64,Int(part.extent.width)/2*2)
         let h = max(64,Int(part.extent.height)/2*2)
+        if dimensions != CGSize(width:w,height:h) {
+            if let old = session { VTCompressionSessionInvalidate(old) }
+            session = nil
+            rate = 0
+            dimensions = CGSize(width:w,height:h)
+            sync = true
+        }
         if session == nil { session = create(w,h) }
         guard let s = session, let pool = VTCompressionSessionGetPixelBufferPool(s) else { return }
         let bitrate = min(target,max(800000,w*h*7))
