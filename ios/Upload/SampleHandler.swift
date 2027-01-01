@@ -9,7 +9,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let slot = DispatchSemaphore(value:1)
     private var last = 0.0
     private var crop = CGRect.zero
-    private var region: URL?
+    private var settingsDirectory: URL?
+    private var interfaceOrientation = 0
+    private var rotation = 0
     private var checked = 0.0
     private var key: SymmetricKey?
     private var encoder: Encoder?
@@ -60,7 +62,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         key = SymmetricKey(data:bytes)
         crop = CGRect(x:a[0],y:a[1],width:a[2],height:a[3])
-        region = url.appendingPathComponent("region.plist")
+        settingsDirectory = url
         if host == "remote" {
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForRequest = 20
@@ -108,18 +110,26 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         var sent = false
         defer { if !sent { slot.signal() } }
-        let tag = CMGetAttachment(sampleBuffer,key:RPVideoSampleOrientationKey as CFString,attachmentModeOut:nil) as? NSNumber
-        let image = CIImage(cvPixelBuffer:buffer).oriented(forExifOrientation:tag?.int32Value ?? 1)
-        let e = image.extent
-        if now-checked > 0.15, let url = region {
+        if now-checked > 0.15, let directory = settingsDirectory {
             checked = now
-            if let a = NSArray(contentsOf:url) as? [Double], a.count == 4 {
-                let r = CGRect(x:a[0],y:a[1],width:a[2],height:a[3])
-                if r.width > 0 && r.height > 0 && CGRect(x:0,y:0,width:1,height:1).contains(r) { crop = r }
-            }
+            _ = ReadCastRegion(directory, &crop, &rotation)
+            interfaceOrientation = ReadCastOrientation(directory)
         }
-        let area = CGRect(x:e.minX+ceil(crop.minX*e.width),y:e.minY+ceil((1-crop.maxY)*e.height),
-                          width:floor(crop.width*e.width)-1,height:floor(crop.height*e.height)-1)
+        let tag = CMGetAttachment(sampleBuffer,key:RPVideoSampleOrientationKey as CFString,attachmentModeOut:nil) as? NSNumber
+        let raw = CIImage(cvPixelBuffer:buffer)
+        let orientation = FrameOrientation(raw.extent.width > raw.extent.height, tag?.int32Value ?? 1, Int32(interfaceOrientation))
+        var image = raw.oriented(forExifOrientation:orientation)
+        if rotation != 0 {
+            let corrections: [Int32] = [1,6,3,8]
+            image = image.oriented(forExifOrientation:corrections[rotation])
+        }
+        let e = image.extent
+        let left = ceil(e.minX + crop.minX*e.width)
+        let right = floor(e.minX + crop.maxX*e.width)
+        let bottom = ceil(e.minY + (1-crop.maxY)*e.height)
+        let top = floor(e.minY + (1-crop.minY)*e.height)
+        guard right > left, top > bottom else { return }
+        let area = CGRect(x:left,y:bottom,width:right-left,height:top-bottom)
         let scale = min(1,(socket == nil ? 960 : 1280)/max(area.width,area.height))
         let part = image.cropped(to:area).transformed(by:CGAffineTransform(translationX:-area.minX,y:-area.minY))
             .transformed(by:CGAffineTransform(scaleX:scale,y:scale))

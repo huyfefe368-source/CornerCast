@@ -28,6 +28,8 @@ struct Setup: View {
     @State private var key = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased()
     @State private var rect = CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
     @State private var wide = false
+    @State private var rotation = 0
+    @State private var originalRegion: CGRect?
     @State private var ready = false
     @State private var probe: NWConnection?
     @State private var error = ""
@@ -48,21 +50,29 @@ struct Setup: View {
                         Button("Mã mới") { key = UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased() }
                     }.buttonStyle(.borderless)
                 }
-                Section("Kéo từ góc này đến góc kia để chọn vùng") {
+                Section("Vùng phát") {
                     Toggle("Màn hình ngang", isOn: $wide)
                     let ratio = UIScreen.main.nativeBounds.width / UIScreen.main.nativeBounds.height
                     GeometryReader { geo in
                         let w = geo.size.width, h = geo.size.height
                         ZStack(alignment: .topLeading) {
                             Color.indigo.opacity(0.14)
-                            Rectangle().fill(Color.teal.opacity(0.6))
+                            Rectangle().fill(Color.teal.opacity(0.35))
+                                .overlay(Rectangle().strokeBorder(Color.teal,lineWidth:2))
                                 .frame(width: w * rect.width, height: h * rect.height)
                                 .offset(x: w * rect.minX, y: h * rect.minY)
-                        }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 2).onChanged { d in
-                            let a = d.startLocation, b = d.location
-                            rect = CGRect(x: a.x/w, y: a.y/h, width: (b.x-a.x)/w, height: (b.y-a.y)/h)
-                                .standardized.intersection(CGRect(x: 0,y: 0,width: 1,height: 1))
-                        })
+                            ForEach(0..<4) { corner in
+                                Circle().fill(Color.teal)
+                                    .overlay(Circle().strokeBorder(.white,lineWidth:2))
+                                    .frame(width:14,height:14)
+                                    .position(x:w * (corner%2 == 0 ? rect.minX : rect.maxX),
+                                              y:h * (corner/2 == 0 ? rect.minY : rect.maxY))
+                            }
+                        }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 4).onChanged { d in
+                            let initial = originalRegion ?? rect
+                            if originalRegion == nil { originalRegion = initial }
+                            editRegion(initial, drag:d, size:geo.size)
+                        }.onEnded { _ in originalRegion = nil })
                     }.aspectRatio(wide ? 1/ratio : ratio, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: 260)
                     HStack {
@@ -74,6 +84,9 @@ struct Setup: View {
                         }
                         Button("Toàn bộ") { rect = CGRect(x:0,y:0,width:1,height:1) }
                     }.buttonStyle(.borderless)
+                    Button("Xoay đầu ra " + String(rotation*90) + "° ↻") {
+                        rotation = (rotation+1)%4
+                    }
                 }
                 Button("Lưu vùng và chuẩn bị phát") {
                     guard remote || IPv4Address(host) != nil, !key.isEmpty,
@@ -98,7 +111,10 @@ struct Setup: View {
                         error = "Chưa lưu được vùng phát · " + issue.localizedDescription
                         return
                     }
-                    SetCrop(rect)
+                    guard SaveCastRegion(rect,rotation) else {
+                        error = "Chưa lưu được vùng chỉnh trên màn hình."
+                        return
+                    }
                     if !UIScreen.main.isCaptured {
                         broadcastStatus = "Đã lưu. Hãy bắt đầu phát bằng ReplayKit."
                         try? broadcastStatus.write(to:url.appendingPathComponent("status.txt"),atomically:true,encoding:.utf8)
@@ -133,11 +149,57 @@ struct Setup: View {
                     broadcastStatus = status
                 }
             }
+            .onAppear {
+                if let directory = CastDirectory() {
+                    var savedRect = rect
+                    var savedRotation = rotation
+                    if ReadCastRegion(directory,&savedRect,&savedRotation) {
+                        rect = savedRect
+                        rotation = savedRotation
+                    }
+                }
+            }
+            .onChange(of: rotation) { _ in ready = false }
             .onChange(of: rect) { _ in ready = false }
             .onChange(of: wide) { _ in ready = false }
             .onChange(of: key) { _ in ready = false }
             .onChange(of: remote) { _ in ready = false }
             .onChange(of: host) { _ in ready = false }
+        }
+    }
+}
+
+
+// Both handles and the filled preview share the same coordinate space.
+private extension Setup {
+    func editRegion(_ original: CGRect, drag: DragGesture.Value, size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            min(high,max(low,value))
+        }
+
+        let start = CGPoint(x:drag.startLocation.x/size.width,y:drag.startLocation.y/size.height)
+        let dx = drag.translation.width/size.width
+        let dy = drag.translation.height/size.height
+        var left = original.minX, right = original.maxX
+        var top = original.minY, bottom = original.maxY
+        let horizontal = abs(drag.startLocation.x-left*size.width) <= 22 ? -1 :
+            (abs(drag.startLocation.x-right*size.width) <= 22 ? 1 : 0)
+        let vertical = abs(drag.startLocation.y-top*size.height) <= 22 ? -1 :
+            (abs(drag.startLocation.y-bottom*size.height) <= 22 ? 1 : 0)
+        if horizontal != 0 && vertical != 0 {
+            let minWidth = min(original.width,0.04), minHeight = min(original.height,0.04)
+            if horizontal < 0 { left = clamp(left+dx,0,right-minWidth) }
+            else { right = clamp(right+dx,left+minWidth,1) }
+            if vertical < 0 { top = clamp(top+dy,0,bottom-minHeight) }
+            else { bottom = clamp(bottom+dy,top+minHeight,1) }
+            rect = CGRect(x:left,y:top,width:right-left,height:bottom-top)
+        } else if original.contains(start) {
+            rect.origin = CGPoint(x:clamp(left+dx,0,1-original.width),y:clamp(top+dy,0,1-original.height))
+        } else {
+            let x = clamp(drag.location.x/size.width,0,1), y = clamp(drag.location.y/size.height,0,1)
+            let area = CGRect(x:min(start.x,x),y:min(start.y,y),width:abs(x-start.x),height:abs(y-start.y))
+            if area.width >= 0.04 && area.height >= 0.04 { rect = area }
         }
     }
 }

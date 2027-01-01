@@ -16,12 +16,6 @@ NSData *CastKey(NSString *code) {
     CCKeyDerivationPBKDF(kCCPBKDF2,p.bytes,p.length,salt.bytes,salt.length,kCCPRFHmacAlgSHA256,100000,key.mutableBytes,16);
     return key;
 }
-static NSURL *cropFile(void) {
-    return [CastDirectory() URLByAppendingPathComponent:@"region.plist"];
-}
-void SetCrop(CGRect rect) {
-    [@[@(rect.origin.x),@(rect.origin.y),@(rect.size.width),@(rect.size.height)] writeToURL:cropFile() atomically:YES];
-}
 void StopHUD(void) { notify_post("dev.corner.cast.dismiss"); }
 int StartHUD(void) {
     StopHUD();
@@ -69,121 +63,274 @@ typedef struct __IOHIDService *CastHIDService;
 @end
 @interface FBSOrientationObserver : NSObject
 - (void)setHandler:(void (^)(FBSOrientationUpdate *))handler;
+- (long long)activeInterfaceOrientation;
 @end
 
+typedef NS_ENUM(NSInteger, CastDrag) {
+    CastDragNone, CastDragBubble, CastDragMove, CastDragDraw,
+    CastDragTopLeft, CastDragTopRight, CastDragBottomLeft, CastDragBottomRight,
+    CastDragSave, CastDragCancel, CastDragFull, CastDragRotate
+};
+
 @interface CastWindow : HUDMainWindow
-@property(nonatomic,strong) UIView *bubble;
+@property(nonatomic,strong) UIButton *bubble;
 @property(nonatomic,strong) UIView *box;
-@property(nonatomic,strong) UIButton *apply;
+@property(nonatomic,strong) NSArray<UIView *> *handles;
+@property(nonatomic,strong) CAShapeLayer *shade;
+@property(nonatomic,strong) NSArray<UIButton *> *buttons;
+@property(nonatomic,strong) UILabel *hint;
 @property(nonatomic) BOOL editing;
 @property(nonatomic) CGPoint start;
 @property(nonatomic) CGPoint initialCenter;
+@property(nonatomic) CGRect initialBox;
 @property(nonatomic) unsigned char finger;
-@property(nonatomic) NSInteger action;
+@property(nonatomic) CastDrag action;
 @property(nonatomic) BOOL moved;
+@property(nonatomic) NSInteger turns;
+@property(nonatomic) UIInterfaceOrientation orientation;
+- (void)controls;
 - (void)touchAtScreenPoint:(CGPoint)point finger:(unsigned char)finger phase:(UITouchPhase)phase;
 - (void)rotate:(UIInterfaceOrientation)orientation;
 @end
+
+static CGFloat Clamp(CGFloat value, CGFloat lower, CGFloat upper) {
+    return MIN(upper, MAX(lower,value));
+}
+
 @implementation CastWindow
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
     return self.editing || CGRectContainsPoint(self.bubble.frame,[self.rootViewController.view convertPoint:p fromView:self]);
 }
+
+- (void)showBox:(CGRect)box {
+    self.box.frame = box;
+    CGPoint corners[] = {{CGRectGetMinX(box),CGRectGetMinY(box)},
+                         {CGRectGetMaxX(box),CGRectGetMinY(box)},
+                         {CGRectGetMinX(box),CGRectGetMaxY(box)},
+                         {CGRectGetMaxX(box),CGRectGetMaxY(box)}};
+    for (NSUInteger i=0; i<self.handles.count; ++i) self.handles[i].center=corners[i];
+    UIBezierPath *mask = [UIBezierPath bezierPathWithRect:self.rootViewController.view.bounds];
+    [mask appendPath:[UIBezierPath bezierPathWithRect:box]];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.shade.path = mask.CGPath;
+    [CATransaction commit];
+}
+
 - (void)edit {
-    self.editing=YES;
-    self.bubble.hidden=YES;
-    NSArray *r=[NSArray arrayWithContentsOfURL:cropFile()];
-    if (r.count==4) {
-        CGFloat w=self.rootViewController.view.bounds.size.width,h=self.rootViewController.view.bounds.size.height;
-        self.box.frame=CGRectMake([r[0] doubleValue]*w,[r[1] doubleValue]*h,[r[2] doubleValue]*w,[r[3] doubleValue]*h);
-    }
-    self.box.hidden=NO;
-    self.apply.hidden=NO;
+    self.editing = YES;
+    self.bubble.hidden = YES;
+    CGRect region = CGRectMake(0.12,0.12,0.76,0.76);
+    NSInteger turns = 0;
+    NSURL *url = CastDirectory();
+    if (url) ReadCastRegion(url,&region,&turns);
+    self.turns = turns;
+    CGSize size = self.rootViewController.view.bounds.size;
+    [self showBox:CGRectMake(region.origin.x*size.width,region.origin.y*size.height,
+                             region.size.width*size.width,region.size.height*size.height)];
+    self.box.hidden = self.shade.hidden = self.hint.hidden = NO;
+    for (UIView *item in [self.handles arrayByAddingObjectsFromArray:self.buttons]) item.hidden = NO;
+    [self updateHint];
 }
+
+- (void)updateHint {
+    NSString *angle = self.turns ? [NSString stringWithFormat:@" · Xoay %ld°",(long)(self.turns*90)] : @"";
+    self.hint.text = [@"Kéo khung hoặc chấm ở góc" stringByAppendingString:angle];
+}
+
+- (void)closeEditor {
+    self.editing = NO;
+    self.finger = 0;
+    self.bubble.hidden = NO;
+    self.box.hidden = self.shade.hidden = self.hint.hidden = YES;
+    for (UIView *item in [self.handles arrayByAddingObjectsFromArray:self.buttons]) item.hidden = YES;
+}
+
 - (void)commit {
-    CGRect r=self.box.frame;
-    CGFloat w=self.rootViewController.view.bounds.size.width,h=self.rootViewController.view.bounds.size.height;
-    if (r.size.width>=16 && r.size.height>=16)
-        SetCrop(CGRectMake(r.origin.x/w,r.origin.y/h,r.size.width/w,r.size.height/h));
-    self.editing=NO;
-    self.bubble.hidden=NO;
-    self.box.hidden=YES;
-    self.apply.hidden=YES;
+    CGRect r = self.box.frame;
+    CGSize size = self.rootViewController.view.bounds.size;
+    CGRect area = CGRectMake(r.origin.x/size.width,r.origin.y/size.height,
+                             r.size.width/size.width,r.size.height/size.height);
+    if (SaveCastRegion(area,self.turns)) [self closeEditor];
+    else self.hint.text = @"Chưa lưu được vùng. Thử lại trong CornerCast.";
 }
+
+- (void)layoutControls {
+    CGSize size = self.rootViewController.view.bounds.size;
+    CGFloat width = MIN(92,(size.width-40)/4);
+    CGFloat left = (size.width-width*4-18)/2;
+    CGFloat top = size.width > size.height ? 12 : 58;
+    for (NSUInteger i=0; i<self.buttons.count; ++i)
+        self.buttons[i].frame = CGRectMake(left+i*(width+6),top,width,42);
+    self.hint.frame = CGRectMake(0,top+43,size.width,28);
+    self.bubble.center = CGPointMake(Clamp(self.bubble.center.x,28,size.width-28),
+                                     Clamp(self.bubble.center.y,28,size.height-28));
+}
+
 - (void)rotate:(UIInterfaceOrientation)orientation {
-    UIView *view=self.rootViewController.view;
-    CGRect bounds=self.bounds;
-    CGFloat angle=0;
+    if (orientation < UIInterfaceOrientationPortrait || orientation > UIInterfaceOrientationLandscapeRight) return;
+    UIView *view = self.rootViewController.view;
+    CGRect previous = view.bounds;
+    CGRect draft = self.box.frame;
+    CGRect bounds = self.bounds;
+    CGFloat angle = 0;
     switch (orientation) {
-        case UIInterfaceOrientationLandscapeLeft: angle=-M_PI_2; break;
-        case UIInterfaceOrientationLandscapeRight: angle=M_PI_2; break;
-        case UIInterfaceOrientationPortraitUpsideDown: angle=M_PI; break;
+        case UIInterfaceOrientationLandscapeLeft: angle = -M_PI_2; break;
+        case UIInterfaceOrientationLandscapeRight: angle = M_PI_2; break;
+        case UIInterfaceOrientationPortraitUpsideDown: angle = M_PI; break;
         default: break;
     }
     if (UIInterfaceOrientationIsLandscape(orientation))
-        bounds.size=CGSizeMake(self.bounds.size.height,self.bounds.size.width);
-    view.bounds=bounds;
-    view.center=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
-    view.transform=CGAffineTransformMakeRotation(angle);
-    self.finger=0;
-    if (self.editing) [self edit];
+        bounds.size = CGSizeMake(self.bounds.size.height,self.bounds.size.width);
+    view.bounds = bounds;
+    view.center = CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
+    view.transform = CGAffineTransformMakeRotation(angle);
+    self.finger = 0;
+    self.orientation = orientation;
+    SaveCastOrientation(orientation);
+    [self layoutControls];
+    if (self.editing && previous.size.width > 0 && previous.size.height > 0) {
+        [self showBox:CGRectApplyAffineTransform(draft,CGAffineTransformMakeScale(bounds.size.width/previous.size.width,
+                                                                                 bounds.size.height/previous.size.height))];
+    }
 }
+
+- (CastDrag)actionAt:(CGPoint)point {
+    if (!self.editing)
+        return CGRectContainsPoint(self.bubble.frame,point) ? CastDragBubble : CastDragNone;
+
+    CastDrag actions[] = {CastDragCancel,CastDragFull,CastDragRotate,CastDragSave};
+    for (NSUInteger i=0; i<self.buttons.count; ++i)
+        if (CGRectContainsPoint(self.buttons[i].frame,point)) return actions[i];
+
+    CastDrag nearest = CastDragNone;
+    CGFloat distance = 27;
+    for (NSUInteger i=0; i<self.handles.count; ++i) {
+        CGPoint center = self.handles[i].center;
+        CGFloat offset = hypot(point.x-center.x,point.y-center.y);
+        if (offset < distance) {
+            nearest = CastDragTopLeft+i;
+            distance = offset;
+        }
+    }
+    if (nearest != CastDragNone) return nearest;
+    return CGRectContainsPoint(self.box.frame,point) ? CastDragMove : CastDragDraw;
+}
+
+- (void)dragBoxTo:(CGPoint)point {
+    CGSize size = self.rootViewController.view.bounds.size;
+    CGFloat dx = point.x-self.start.x, dy = point.y-self.start.y;
+    CGRect box = self.initialBox;
+    if (self.action == CastDragMove) {
+        box.origin.x = Clamp(box.origin.x+dx,0,size.width-box.size.width);
+        box.origin.y = Clamp(box.origin.y+dy,0,size.height-box.size.height);
+    } else if (self.action == CastDragDraw) {
+        CGFloat x = Clamp(point.x,0,size.width), y = Clamp(point.y,0,size.height);
+        box = CGRectMake(MIN(self.start.x,x),MIN(self.start.y,y),fabs(x-self.start.x),fabs(y-self.start.y));
+        if (box.size.width < 22 || box.size.height < 22) return;
+    } else {
+        CGFloat left = CGRectGetMinX(box), right = CGRectGetMaxX(box);
+        CGFloat top = CGRectGetMinY(box), bottom = CGRectGetMaxY(box);
+        CGFloat minimumWidth = MIN(box.size.width,22), minimumHeight = MIN(box.size.height,22);
+        if (self.action == CastDragTopLeft || self.action == CastDragBottomLeft)
+            left = Clamp(left+dx,0,right-minimumWidth);
+        else right = Clamp(right+dx,left+minimumWidth,size.width);
+        if (self.action == CastDragTopLeft || self.action == CastDragTopRight)
+            top = Clamp(top+dy,0,bottom-minimumHeight);
+        else bottom = Clamp(bottom+dy,top+minimumHeight,size.height);
+        box = CGRectMake(left,top,right-left,bottom-top);
+    }
+    [self showBox:box];
+}
+
 - (void)touchAtScreenPoint:(CGPoint)screenPoint finger:(unsigned char)finger phase:(UITouchPhase)phase {
-    UIView *view=self.rootViewController.view;
-    CGPoint p=[view convertPoint:screenPoint fromView:self];
-    if (phase==UITouchPhaseBegan) {
+    UIView *view = self.rootViewController.view;
+    CGPoint p = [view convertPoint:screenPoint fromView:self];
+    if (phase == UITouchPhaseBegan) {
         if (self.finger) return;
-        if (self.editing) self.action=CGRectContainsPoint(self.apply.frame,p) ? 2 : 3;
-        else if (CGRectContainsPoint(self.bubble.frame,p)) self.action=1;
-        else return;
-        self.finger=finger;
-        self.start=p;
-        self.initialCenter=self.bubble.center;
-        self.moved=NO;
+        self.action = [self actionAt:p];
+        if (self.action == CastDragNone) return;
+        self.finger = finger;
+        self.start = p;
+        self.initialCenter = self.bubble.center;
+        self.initialBox = self.box.frame;
+        self.moved = NO;
         return;
     }
-    if (self.finger!=finger) return;
-    if (phase==UITouchPhaseCancelled) { self.finger=0; return; }
-    CGFloat w=view.bounds.size.width,h=view.bounds.size.height;
-    CGFloat dx=p.x-self.start.x,dy=p.y-self.start.y;
-    self.moved=self.moved || hypot(dx,dy)>6;
-    if (self.action==1 && self.moved)
-        self.bubble.center=CGPointMake(MAX(26,MIN(w-26,self.initialCenter.x+dx)),
-                                       MAX(28,MIN(h-28,self.initialCenter.y+dy)));
-    if (self.action==3 && self.moved) {
-        p.x=MAX(0,MIN(w,p.x));
-        p.y=MAX(0,MIN(h,p.y));
-        self.box.frame=CGRectMake(MIN(p.x,self.start.x),MIN(p.y,self.start.y),fabs(p.x-self.start.x),fabs(p.y-self.start.y));
-    }
-    if (phase==UITouchPhaseEnded) {
-        self.finger=0;
-        if (self.action==1 && !self.moved) [self edit];
-        if (self.action==2 && CGRectContainsPoint(self.apply.frame,p)) [self commit];
+    if (self.finger != finger) return;
+    if (phase == UITouchPhaseCancelled) { self.finger = 0; return; }
+    CGFloat dx = p.x-self.start.x, dy = p.y-self.start.y;
+    self.moved = self.moved || hypot(dx,dy)>6;
+    CGSize size = view.bounds.size;
+    if (self.action == CastDragBubble && self.moved)
+        self.bubble.center = CGPointMake(Clamp(self.initialCenter.x+dx,28,size.width-28),
+                                         Clamp(self.initialCenter.y+dy,28,size.height-28));
+    if (self.moved && self.action >= CastDragMove && self.action <= CastDragBottomRight)
+        [self dragBoxTo:p];
+
+    if (phase != UITouchPhaseEnded) return;
+    self.finger = 0;
+    if (self.moved || self.action != [self actionAt:p]) return;
+    switch (self.action) {
+        case CastDragBubble: [self edit]; break;
+        case CastDragSave: [self commit]; break;
+        case CastDragCancel: [self closeEditor]; break;
+        case CastDragFull: [self showBox:view.bounds]; break;
+        case CastDragRotate: self.turns = (self.turns+2)%4; [self updateHint]; break;
+        default: break;
     }
 }
+
+- (UIButton *)button:(NSString *)title {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.9];
+    button.layer.cornerRadius = 13;
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    [button setTitle:title forState:UIControlStateNormal];
+    [self.rootViewController.view addSubview:button];
+    return button;
+}
+
 - (void)controls {
-    UIView *v=self.rootViewController.view;
-    v.backgroundColor=UIColor.clearColor;
-    self.box=[[UIView alloc] initWithFrame:CGRectMake(0,0,self.bounds.size.width/2,self.bounds.size.height/2)];
-    self.box.layer.borderColor=UIColor.systemTealColor.CGColor;
-    self.box.layer.borderWidth=3;
-    self.box.backgroundColor=[UIColor.systemTealColor colorWithAlphaComponent:.14];
-    self.box.hidden=YES;
-    [v addSubview:self.box];
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];
-    b.frame=CGRectMake(12,110,52,52);
-    b.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.78];
-    b.layer.cornerRadius=26;
-    [b setTitle:@"✥" forState:UIControlStateNormal];
-    b.titleLabel.font=[UIFont systemFontOfSize:28];
-    [v addSubview:b];
-    self.bubble=b;
-    self.apply=[UIButton buttonWithType:UIButtonTypeCustom];
-    self.apply.frame=CGRectMake(20,54,220,44);
-    self.apply.backgroundColor=UIColor.systemBlueColor;
-    self.apply.layer.cornerRadius=15;
-    [self.apply setTitle:@"Kéo chọn vùng • Xong" forState:UIControlStateNormal];
-    self.apply.hidden=YES;
-    [v addSubview:self.apply];
+    UIView *view = self.rootViewController.view;
+    view.backgroundColor = UIColor.clearColor;
+    self.shade = [CAShapeLayer layer];
+    self.shade.fillRule = kCAFillRuleEvenOdd;
+    self.shade.fillColor = [UIColor colorWithWhite:0 alpha:0.47].CGColor;
+    [view.layer addSublayer:self.shade];
+
+    self.box = [UIView new];
+    self.box.layer.borderColor = UIColor.systemTealColor.CGColor;
+    self.box.layer.borderWidth = 2;
+    [view addSubview:self.box];
+    NSMutableArray *handles = [NSMutableArray array];
+    for (NSUInteger i=0; i<4; ++i) {
+        UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0,0,18,18)];
+        handle.backgroundColor = UIColor.systemTealColor;
+        handle.layer.borderColor = UIColor.whiteColor.CGColor;
+        handle.layer.borderWidth = 2;
+        handle.layer.cornerRadius = 9;
+        [view addSubview:handle];
+        [handles addObject:handle];
+    }
+    self.handles = handles;
+    self.bubble = [self button:@"✥"];
+    self.bubble.frame = CGRectMake(12,110,52,52);
+    self.bubble.layer.cornerRadius = 26;
+    self.bubble.titleLabel.font = [UIFont boldSystemFontOfSize:28];
+    UIButton *save = [self button:@"Áp dụng"];
+    save.backgroundColor = UIColor.systemBlueColor;
+    self.buttons = @[[self button:@"Hủy"],[self button:@"Toàn bộ"],[self button:@"Xoay 180°"],save];
+    self.hint = [UILabel new];
+    self.hint.font = [UIFont boldSystemFontOfSize:13];
+    self.hint.textColor = UIColor.whiteColor;
+    self.hint.textAlignment = NSTextAlignmentCenter;
+    self.hint.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.hint.layer.shadowOpacity = 1;
+    self.hint.layer.shadowRadius = 3;
+    [view addSubview:self.hint];
+    [self layoutControls];
+    [self closeEditor];
 }
 @end
 
@@ -191,6 +338,7 @@ typedef struct __IOHIDService *CastHIDService;
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) id host;
 @property(nonatomic,strong) FBSOrientationObserver *orientationObserver;
+@property(nonatomic,strong) NSTimer *orientationHeartbeat;
 @end
 @implementation CastDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -208,6 +356,13 @@ typedef struct __IOHIDService *CastHIDService;
     [self.orientationObserver setHandler:^(FBSOrientationUpdate *update) {
         UIInterfaceOrientation orientation=(UIInterfaceOrientation)[update orientation];
         dispatch_async(dispatch_get_main_queue(),^{ [weakWindow rotate:orientation]; });
+    }];
+    if ([self.orientationObserver respondsToSelector:@selector(activeInterfaceOrientation)]) {
+        [w rotate:(UIInterfaceOrientation)self.orientationObserver.activeInterfaceOrientation];
+    }
+    self.orientationHeartbeat = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer) {
+        CastWindow *window = weakWindow;
+        if (window.orientation) SaveCastOrientation(window.orientation);
     }];
     return YES;
 }
